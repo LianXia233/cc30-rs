@@ -42,9 +42,9 @@ pub fn render_dashboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyE
             mode_card(
                 match mode {
                     PowerMode::Quiet => "pw-quiet",
-                    PowerMode::Office => "pw-office",
-                    PowerMode::Game => "pw-game",
-                    PowerMode::Turbo => "pw-turbo",
+                    PowerMode::PowerSaving => "pw-saving",
+                    PowerMode::Performance => "pw-perf",
+                    PowerMode::Entertainment => "pw-ent",
                 },
                 mode.label(),
                 mode.description(),
@@ -164,9 +164,9 @@ pub fn render_power(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEleme
             mode_card(
                 match mode {
                     PowerMode::Quiet => "pm-quiet",
-                    PowerMode::Office => "pm-office",
-                    PowerMode::Game => "pm-game",
-                    PowerMode::Turbo => "pm-turbo",
+                    PowerMode::PowerSaving => "pm-saving",
+                    PowerMode::Performance => "pm-perf",
+                    PowerMode::Entertainment => "pm-ent",
                 },
                 mode.label(),
                 mode.description(),
@@ -187,7 +187,7 @@ pub fn render_power(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEleme
     .child(div().flex().flex_row().gap_2().flex_wrap().children(cards))
     .child(
         div().pt_2().child(label(
-            "说明：Windows 后端映射到系统电源方案（节能/平衡/高性能）；更高档位需要厂商 EC 接口。",
+            "说明：Windows 后端经 AcpiBridge 下发 WMI 121/25（性能模式附带 DTT 与涡轮风扇标志），并持久化到 AppSettings 1/1。",
             FontSize::XS,
             Theme::TEXT_DIM,
         )),
@@ -202,42 +202,88 @@ pub fn render_fans(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElemen
         return loading();
     };
     let enabled = s.capabilities.fan_control;
+    let curve_enabled = s.capabilities.fan_curve;
+    let global_mode = view.config.fans.mode;
+
+    // 全局风扇模式（原版 SetWMI(121,1,mode) 为全局模式）
+    let mode_buttons: Vec<AnyElement> = FanMode::all()
+        .into_iter()
+        .map(|m| {
+            let usable = enabled && (m != FanMode::Custom || curve_enabled);
+            button(
+                SharedString::from(format!("fanmode-{}", m.id())),
+                m.label(),
+                global_mode == m,
+                usable,
+                cx.listener(move |view: &mut RootView, _e, _w, cx| {
+                    view.config.fans.mode = m;
+                    // 选择自定义模式前先下发两条曲线，保证立即生效
+                    if m == FanMode::Custom
+                        && view.snapshot.as_ref().map(|s| s.capabilities.fan_curve).unwrap_or(false)
+                    {
+                        let cpu = view.config.fans.cpu_curve;
+                        let gpu = view.config.fans.gpu_curve;
+                        view.send(Command::SetFanCurve { fan: FanIndex::Cpu, curve: cpu }, cx);
+                        view.send(Command::SetFanCurve { fan: FanIndex::Gpu, curve: gpu }, cx);
+                    }
+                    view.send(Command::SetFanMode(m), cx);
+                }),
+            )
+            .into_any_element()
+        })
+        .collect();
 
     let fan_panels: Vec<AnyElement> = FanIndex::all()
         .into_iter()
         .enumerate()
         .map(|(i, fan)| {
             let status = &s.fans[i];
-            let cfg_mode = view.config.fan_mode(fan);
-            let duty = view.config.fan_duty(fan);
+            let curve = view.config.fan_curve(fan);
 
-            let modes: Vec<AnyElement> = [
-                (FanMode::Auto, "自动"),
-                (FanMode::FullSpeed, "全速"),
-                (FanMode::Custom, "自定义"),
-            ]
-            .into_iter()
-            .map(|(m, name)| {
-                button(
-                    match (i, m) {
-                        (0, FanMode::Auto) => "fan0-auto",
-                        (0, FanMode::FullSpeed) => "fan0-full",
-                        (0, FanMode::Custom) => "fan0-custom",
-                        (_, FanMode::Auto) => "fan1-auto",
-                        (_, FanMode::FullSpeed) => "fan1-full",
-                        (_, FanMode::Custom) => "fan1-custom",
-                    },
-                    name,
-                    cfg_mode == m,
-                    enabled,
+            let step = |suffix: &'static str, delta: i32, field: u8| {
+                let id = SharedString::from(format!("fan{i}-{suffix}"));
+                let text = if delta > 0 { "+" } else { "-" };
+                step_button(
+                    id,
+                    text,
                     cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                        view.config.set_fan_mode(fan, m);
-                        view.send(Command::SetFanMode { fan, mode: m }, cx);
+                        let mut c = view.config.fan_curve(fan);
+                        match field {
+                            0 => c.t2 = (c.t2 as i32 + delta).clamp(35, 85) as u8,
+                            1 => c.d2 = (c.d2 as i32 + delta).clamp(20, 99) as u8,
+                            2 => c.t3 = (c.t3 as i32 + delta).clamp(40, 95) as u8,
+                            _ => c.d3 = (c.d3 as i32 + delta).clamp(21, 100) as u8,
+                        }
+                        if c.t3 < c.t2 + 5 {
+                            c.t3 = (c.t2 + 5).min(95);
+                        }
+                        if c.d3 <= c.d2 {
+                            c.d3 = (c.d2 + 1).min(100);
+                        }
+                        view.config.set_fan_curve(fan, c);
+                        view.send(Command::SetFanCurve { fan, curve: c }, cx);
                     }),
                 )
-                .into_any_element()
-            })
-            .collect();
+            };
+
+            let curve_row = |name: &str, value: String, suffix_minus: &'static str, suffix_plus: &'static str, field: u8| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(label(name, FontSize::SM, Theme::TEXT_DIM))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(step(suffix_minus, -5, field))
+                            .child(label(value, FontSize::MD, Theme::TEXT))
+                            .child(step(suffix_plus, 5, field)),
+                    )
+            };
 
             div()
                 .flex_1()
@@ -264,46 +310,32 @@ pub fn render_fans(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElemen
                         )),
                 )
                 .child(gauge_bar((status.duty_pct.unwrap_or(0) as f32) / 100.0, Theme::ACCENT))
-                .child(div().flex().flex_row().gap_1().children(modes))
-                .when(cfg_mode == FanMode::Custom, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(step_button(
-                                if i == 0 { "fan0-dec" } else { "fan1-dec" },
-                                "-",
-                                cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                                    let d = view.config.fan_duty(fan).saturating_sub(5).max(20);
-                                    view.config.set_fan_duty(fan, d);
-                                    view.send(Command::SetFanDuty { fan, duty_pct: d }, cx);
-                                }),
-                            ))
-                            .child(label(format!("占空比 {duty}%"), FontSize::MD, Theme::TEXT))
-                            .child(step_button(
-                                if i == 0 { "fan0-inc" } else { "fan1-inc" },
-                                "+",
-                                cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                                    let d = (view.config.fan_duty(fan) + 5).min(100);
-                                    view.config.set_fan_duty(fan, d);
-                                    view.send(Command::SetFanDuty { fan, duty_pct: d }, cx);
-                                }),
-                            )),
-                    )
+                .when(global_mode == FanMode::Custom && curve_enabled, |el| {
+                    el.child(curve_row("拐点温度 T2", format!("{}℃", curve.t2), "t2-dec", "t2-inc", 0))
+                        .child(curve_row("拐点转速 D2", format!("{}%", curve.d2), "d2-dec", "d2-inc", 1))
+                        .child(curve_row("拐点温度 T3", format!("{}℃", curve.t3), "t3-dec", "t3-inc", 2))
+                        .child(curve_row("拐点转速 D3", format!("{}%", curve.d3), "d3-dec", "d3-inc", 3))
                 })
                 .into_any_element()
         })
         .collect();
 
     panel("风扇控制", enabled, None)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .pb_2()
+                .child(label("模式", FontSize::SM, Theme::TEXT_DIM))
+                .children(mode_buttons),
+        )
         .child(div().flex().flex_row().gap_3().flex_wrap().children(fan_panels))
         .child(label(
             if enabled {
-                "自动模式由 EC 温度曲线接管；退出程序时会自动交还控制权。"
+                "自动/最大/静音对应 WMI 121/1；自定义模式经 WMI 14 写入 T2/D2/T3/D3 四点曲线并持久化到 AppSettings 第 4 页。"
             } else {
-                "当前后端不支持风扇控制（Linux 需要 root 或 pwm 读写授权；Windows 需厂商 EC 驱动）。"
+                "当前后端不支持风扇控制（Linux 需要 root 或 pwm 读写授权；Windows 需 AcpiBridge 驱动）。"
             },
             FontSize::XS,
             Theme::TEXT_DIM,
@@ -354,7 +386,7 @@ pub fn render_overclock(view: &mut RootView, cx: &mut Context<RootView>) -> AnyE
             )
     };
 
-    panel("超频", enabled, Some("需要厂商 EC/驱动接口，当前后端不可用").filter(|_| !enabled))
+    panel("超频", enabled, Some("原版经 NVIDIA NVGPU_DLL(NVAPI) / Intel XTU SDK 实现，本重构未接入厂商私有运行库").filter(|_| !enabled))
         .child(stepper("oc-cpu", "CPU 频率偏移 (MHz)", OverclockField::Cpu))
         .child(stepper("oc-core", "GPU 核心偏移 (MHz)", OverclockField::GpuCore))
         .child(stepper("oc-mem", "GPU 显存偏移 (MHz)", OverclockField::GpuMem))
@@ -402,32 +434,31 @@ pub fn render_gpu(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElement
     };
     let enabled = s.capabilities.gpu_switch;
 
+    let cards: Vec<AnyElement> = GpuMode::all()
+        .into_iter()
+        .filter(|m| s.gpu_switch_mask == 0 || (s.gpu_switch_mask & (1 << m.bit_index())) != 0)
+        .map(|m| {
+            let id = SharedString::from(format!("gpu-{}", m.id()));
+            mode_card(
+                id,
+                m.label(),
+                m.description(),
+                s.gpu_mode == m,
+                cx.listener(move |view: &mut RootView, _e, _w, cx| {
+                    view.send(Command::SetGpuMode(m), cx);
+                }),
+            )
+            .into_any_element()
+        })
+        .collect();
+
     panel("GPU 输出切换", enabled, Some("需要厂商 EC/BIOS 接口，当前后端不可用").filter(|_| !enabled))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(mode_card(
-                    "gpu-hybrid",
-                    GpuMode::Hybrid.label(),
-                    "核显+独显混合输出，续航优先",
-                    s.gpu_mode == GpuMode::Hybrid,
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        view.send(Command::SetGpuMode(GpuMode::Hybrid), cx);
-                    }),
-                ))
-                .child(mode_card(
-                    "gpu-dgpu",
-                    GpuMode::DiscreteOnly.label(),
-                    "独显直连屏幕，延迟最低",
-                    s.gpu_mode == GpuMode::DiscreteOnly,
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        view.send(Command::SetGpuMode(GpuMode::DiscreteOnly), cx);
-                    }),
-                )),
-        )
-        .child(label("切换 GPU 输出模式后必须重启电脑才能生效。", FontSize::XS, Theme::WARN))
+        .child(div().flex().flex_row().gap_2().flex_wrap().children(cards))
+        .child(label(
+            "对应命令 4/22（1 仅核显 / 2 独显直连 / 3 MSHybrid / 4 动态），切换后必须重启电脑才能生效。",
+            FontSize::XS,
+            Theme::WARN,
+        ))
         .into_any_element()
 }
 
@@ -441,6 +472,45 @@ pub fn render_battery(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEle
     let limit = view.config.battery;
 
     panel("电池养护（Flexicharger）", enabled, Some("当前后端不支持充电阈值控制").filter(|_| !enabled))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .pb_2()
+                .child(button(
+                    "bat-toggle",
+                    if limit.enabled { "停用 Flexicharger" } else { "启用 Flexicharger" },
+                    limit.enabled,
+                    enabled,
+                    cx.listener(|view: &mut RootView, _e, _w, cx| {
+                        view.config.battery.enabled = !view.config.battery.enabled;
+                        let limit = view.config.battery;
+                        view.send(Command::SetChargeLimit(limit), cx);
+                    }),
+                ))
+                .child(label(
+                    match s.battery.health_pct() {
+                        Some(h) => format!("电池健康度 {h}%"),
+                        None => "电池健康度 --".into(),
+                    },
+                    FontSize::SM,
+                    if s.battery.health_pct().map(|h| h >= 80).unwrap_or(true) {
+                        Theme::OK
+                    } else {
+                        Theme::WARN
+                    },
+                ))
+                .child(label(
+                    s.battery
+                        .cycle_count
+                        .map(|c| format!("循环次数 {c}"))
+                        .unwrap_or_else(|| "循环次数 --".into()),
+                    FontSize::SM,
+                    Theme::TEXT_DIM,
+                )),
+        )
         .child(
             div()
                 .flex()
@@ -519,7 +589,7 @@ pub fn render_battery(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEle
                     enabled,
                     cx.listener(|view: &mut RootView, _e, _w, cx| {
                         let limit = view.config.battery;
-                        if limit.validate().is_err() {
+                        if limit.enabled && limit.validate().is_err() {
                             view.push_notice_ui("阈值不合法：截止需高于起始 5%", false, cx);
                             return;
                         }
@@ -532,6 +602,11 @@ pub fn render_battery(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEle
                         .map(|p| format!("当前电量 {p}%"))
                         .unwrap_or_else(|| "未检测到电池".into()),
                     FontSize::SM,
+                    Theme::TEXT_DIM,
+                ))
+                .child(label(
+                    "对应命令 4/31：载荷 [31, 启用, 起始%, 截止%]；状态经 WMI 17 的 0xD0/0xD1 读取。",
+                    FontSize::XS,
                     Theme::TEXT_DIM,
                 )),
         )
@@ -546,6 +621,7 @@ pub fn render_keyboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
     };
     let enabled = s.capabilities.keyboard_backlight;
     let bl = view.config.keyboard.clone();
+    let primary = bl.primary_color();
 
     let colors: Vec<AnyElement> = RgbColor::presets()
         .iter()
@@ -559,10 +635,10 @@ pub fn render_keyboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
                 .rounded(px(17.0))
                 .bg(rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32))
                 .border_1()
-                .border_color(rgb(if *c == bl.color { Theme::ACCENT } else { Theme::BORDER }))
+                .border_color(rgb(if *c == primary { Theme::ACCENT } else { Theme::BORDER }))
                 .when(enabled, |el| {
                     el.on_click(cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                        view.config.keyboard.color = RgbColor { r, g, b };
+                        view.config.keyboard.set_all_color(RgbColor { r, g, b });
                         let st = view.config.keyboard.clone();
                         view.send(Command::SetKeyboardBacklight(st), cx);
                     }))
@@ -590,35 +666,71 @@ pub fn render_keyboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
         })
         .collect();
 
-    panel("键盘背光", enabled, Some("需要厂商 EC 接口（背光通常经 AcpiBridge 控制）").filter(|_| !enabled))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(label("亮度", FontSize::SM, Theme::TEXT_DIM))
-                .child(step_button(
-                    "kb-bri-dec",
-                    "-",
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        view.config.keyboard.brightness_pct = view.config.keyboard.brightness_pct.saturating_sub(10);
-                        cx.notify();
-                    }),
-                ))
-                .child(label(format!("{}%", bl.brightness_pct), FontSize::MD, Theme::TEXT))
-                .child(step_button(
-                    "kb-bri-inc",
-                    "+",
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        view.config.keyboard.brightness_pct = (view.config.keyboard.brightness_pct + 10).min(100);
-                        cx.notify();
-                    }),
-                )),
-        )
-        .child(div().flex().flex_row().gap_2().children(colors))
-        .child(div().flex().flex_row().gap_1().children(effects))
-        .into_any_element()
+    panel(
+        "键盘背光",
+        enabled,
+        Some("需要 AcpiBridge 驱动（命令 103 三区 RGB / 命令 39 白色背光）").filter(|_| !enabled),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(button(
+                "kb-power",
+                if bl.power { "关闭背光" } else { "开启背光" },
+                bl.power,
+                enabled,
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    view.config.keyboard.power = !view.config.keyboard.power;
+                    let st = view.config.keyboard.clone();
+                    view.send(Command::SetKeyboardBacklight(st), cx);
+                }),
+            ))
+            .child(label("亮度", FontSize::SM, Theme::TEXT_DIM))
+            .child(step_button(
+                "kb-bri-dec",
+                "-",
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    let lv = view.config.keyboard.brightness_level.saturating_sub(1).clamp(1, 4);
+                    view.config.keyboard.brightness_level = lv;
+                    let st = view.config.keyboard.clone();
+                    view.send(Command::SetKeyboardBacklight(st), cx);
+                }),
+            ))
+            .child(label(
+                format!("{} 档 ({})", bl.brightness_level.clamp(1, 4), if bl.power { format!("{}%", bl.brightness_pct()) } else { "关".into() }),
+                FontSize::MD,
+                Theme::TEXT,
+            ))
+            .child(step_button(
+                "kb-bri-inc",
+                "+",
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    let lv = (view.config.keyboard.brightness_level + 1).clamp(1, 4);
+                    view.config.keyboard.brightness_level = lv;
+                    let st = view.config.keyboard.clone();
+                    view.send(Command::SetKeyboardBacklight(st), cx);
+                }),
+            )),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(label("颜色（三区同步）", FontSize::SM, Theme::TEXT_DIM))
+            .children(colors),
+    )
+    .child(div().flex().flex_row().gap_1().flex_wrap().children(effects))
+    .child(label(
+        "对应命令 103：分区寄存器 240/241/242，亮度 0xF4000000+档位 PWM(47/95/143/191)，灯效编码与原版逐位一致；状态持久化到 AppSettings 第 2 页。",
+        FontSize::XS,
+        Theme::TEXT_DIM,
+    ))
+    .into_any_element()
 }
 
 // ============ Flexikey 宏 ============
@@ -703,7 +815,11 @@ pub fn render_flexikey(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
                     .into_any_element()
                 })),
         )
-        .child(label("提示：宏回放注入需要系统级输入权限，完整键序录制为路线图功能。", FontSize::XS, Theme::TEXT_DIM))
+        .child(label(
+            "提示：宏配置保存在本程序配置中；原版 Flexikey 通过 LaunchFlexikey 与 HID 过滤驱动向键盘下发按键映射，该驱动层未在本重构中接入。",
+            FontSize::XS,
+            Theme::TEXT_DIM,
+        ))
         .into_any_element()
 }
 
@@ -749,12 +865,13 @@ pub fn render_settings(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
                     2
                 },
                 cx.listener(|view: &mut RootView, idx: &usize, _w, cx| {
-                    view.config.blue_light_filter = match *idx {
+                    let level = match *idx {
                         0 => 0,
                         1 => 30,
                         _ => 70,
                     };
-                    // 蓝光过滤随改随存（色温渲染为路线图功能）
+                    view.config.blue_light_filter = level;
+                    view.send(Command::SetBlueLight(level), cx);
                     save_config_quiet(view, cx);
                     cx.notify();
                 }),
@@ -781,13 +898,15 @@ pub fn render_settings(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
             "硬件能力",
             label(
                 format!(
-                    "风扇 {} · 电源 {} · 超频 {} · GPU切换 {} · 电池 {} · 背光 {}",
+                    "风扇 {} · 曲线 {} · 电源 {} · 超频 {} · GPU切换 {} · 电池 {} · 背光 {}{}",
                     yn(caps.fan_control),
+                    yn(caps.fan_curve),
                     yn(caps.power_mode),
                     yn(caps.overclocking),
                     yn(caps.gpu_switch),
                     yn(caps.battery_limit),
                     yn(caps.keyboard_backlight),
+                    if caps.rgb_keyboard { "(RGB)" } else { "" },
                 ),
                 FontSize::SM,
                 Theme::TEXT_DIM,

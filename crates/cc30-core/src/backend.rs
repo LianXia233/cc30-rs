@@ -25,19 +25,24 @@ pub trait HwBackend: Send + Sync {
         Err(unsupported("电源模式"))
     }
 
-    /// 设置风扇模式（自动/全速/自定义）
-    async fn set_fan_mode(&self, _fan: FanIndex, _mode: FanMode) -> anyhow::Result<()> {
+    /// 设置风扇模式（自动/最大/静音/自定义，原版为全局模式）
+    async fn set_fan_mode(&self, _mode: FanMode) -> anyhow::Result<()> {
         Err(unsupported("风扇模式"))
     }
 
-    /// 设置风扇占空比（自定义模式生效）
-    async fn set_fan_duty(&self, _fan: FanIndex, _duty_pct: u8) -> anyhow::Result<()> {
-        Err(unsupported("风扇占空比"))
+    /// 设置指定风扇的自定义曲线（T2/D2/T3/D3）
+    async fn set_fan_curve(&self, _fan: FanIndex, _curve: &FanCurve) -> anyhow::Result<()> {
+        Err(unsupported("自定义风扇曲线"))
     }
 
-    /// 设置电池充电阈值（Flexicharger）
+    /// 设置电池充电阈值（Flexicharger，含启用/停用）
     async fn set_charge_limit(&self, _limit: ChargeLimit) -> anyhow::Result<()> {
         Err(unsupported("电池养护"))
+    }
+
+    /// 应用护眼蓝光过滤强度（0 关闭，1-100 强度）
+    async fn set_blue_light(&self, _level: u8) -> anyhow::Result<()> {
+        Err(unsupported("护眼蓝光过滤"))
     }
 
     /// 设置键盘背光

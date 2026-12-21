@@ -28,20 +28,21 @@ pub struct AppConfig {
     pub macros: Vec<MacroKey>,
 }
 
-/// 风扇配置。
+/// 风扇配置（模式为全局，曲线按风扇保存）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FansConfig {
-    pub cpu_mode: FanMode,
-    pub gpu_mode: FanMode,
-    /// 自定义占空比（各自独立保存）
-    pub cpu_duty_pct: u8,
-    pub gpu_duty_pct: u8,
+    /// 全局风扇模式（原版 SetWMI(121,1,mode)）
+    pub mode: FanMode,
+    /// CPU 风扇自定义曲线
+    pub cpu_curve: FanCurve,
+    /// GPU 风扇自定义曲线
+    pub gpu_curve: FanCurve,
 }
 
 impl Default for FansConfig {
     fn default() -> Self {
-        Self { cpu_mode: FanMode::Auto, gpu_mode: FanMode::Auto, cpu_duty_pct: 50, gpu_duty_pct: 50 }
+        Self { mode: FanMode::Auto, cpu_curve: FanCurve::default(), gpu_curve: FanCurve::default() }
     }
 }
 
@@ -97,35 +98,19 @@ impl AppConfig {
         Ok(())
     }
 
-    /// 取指定风扇的模式。
-    pub fn fan_mode(&self, fan: FanIndex) -> FanMode {
+    /// 取指定风扇的自定义曲线。
+    pub fn fan_curve(&self, fan: FanIndex) -> FanCurve {
         match fan {
-            FanIndex::Cpu => self.fans.cpu_mode,
-            FanIndex::Gpu => self.fans.gpu_mode,
+            FanIndex::Cpu => self.fans.cpu_curve,
+            FanIndex::Gpu => self.fans.gpu_curve,
         }
     }
 
-    /// 取指定风扇的自定义占空比。
-    pub fn fan_duty(&self, fan: FanIndex) -> u8 {
+    /// 设置指定风扇的自定义曲线。
+    pub fn set_fan_curve(&mut self, fan: FanIndex, curve: FanCurve) {
         match fan {
-            FanIndex::Cpu => self.fans.cpu_duty_pct,
-            FanIndex::Gpu => self.fans.gpu_duty_pct,
-        }
-    }
-
-    /// 设置指定风扇的模式。
-    pub fn set_fan_mode(&mut self, fan: FanIndex, mode: FanMode) {
-        match fan {
-            FanIndex::Cpu => self.fans.cpu_mode = mode,
-            FanIndex::Gpu => self.fans.gpu_mode = mode,
-        }
-    }
-
-    /// 设置指定风扇的自定义占空比。
-    pub fn set_fan_duty(&mut self, fan: FanIndex, duty: u8) {
-        match fan {
-            FanIndex::Cpu => self.fans.cpu_duty_pct = duty,
-            FanIndex::Gpu => self.fans.gpu_duty_pct = duty,
+            FanIndex::Cpu => self.fans.cpu_curve = curve,
+            FanIndex::Gpu => self.fans.gpu_curve = curve,
         }
     }
 }
@@ -147,7 +132,18 @@ mod tests {
         let back: AppConfig = serde_json::from_str(r#"{"language":"en"}"#).unwrap();
         assert_eq!(back.language, "en");
         assert_eq!(back.refresh_interval_ms, 1000);
-        assert_eq!(back.power_mode, PowerMode::Office);
+        assert_eq!(back.power_mode, PowerMode::Quiet);
+    }
+
+    #[test]
+    fn 旧版配置字段兼容() {
+        // 旧版保存的 gpu_mode="Hybrid" 仍可反序列化为 MSHybrid
+        let back: AppConfig = serde_json::from_str(r#"{"gpu_mode":"Hybrid"}"#).unwrap();
+        assert_eq!(back.gpu_mode, GpuMode::MsHybrid);
+        // 旧版 battery 缺少 enabled 字段时默认停用
+        let back: AppConfig = serde_json::from_str(r#"{"battery":{"start_pct":60,"stop_pct":80}}"#).unwrap();
+        assert!(!back.battery.enabled);
+        assert_eq!(back.battery.start_pct, 60);
     }
 
     #[test]

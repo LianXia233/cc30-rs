@@ -2,41 +2,74 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-七彩虹 MEOW R15/R16 游戏本自带的 **Control Center 3.0（CLEVO 方案）** 的跨平台 Rust 复刻重构。
+七彩虹 MEOW R15/R16 游戏本自带的 **Control Center 3.0（Insyde/CLEVO 方案）** 的 Rust 复刻重构。
 使用 GPUI 构建原生界面、Tokio 承担监控与命令调度，默认白色浅色主题，图标全部为代码自绘矢量图形。
 
-## 功能
+Windows 后端直接复用官方 CC30 安装包中的 **AcpiBridge 驱动接口**（不依赖厂商 DLL），
+按原版 `InsydeDCHU.dll` / `DCHUService.exe` / 各功能 UWP 子应用的真实协议控制本机硬件。
 
-- **仪表盘**：CPU/GPU 温度、占用、频率、功耗，双风扇转速，电池状态实时监控
-- **电源模式**：安静 / 办公 / 游戏 / 性能增强四档切换
-- **风扇控制**：CPU / GPU 风扇自动、全速、自定义占空比调节
-- **超频**：CPU 频偏、GPU 核心/显存偏移配置（需后端支持）
-- **GPU 切换**：混合输出 / 独显直连
-- **电池养护**：Flexicharger 充电起止阈值设置
-- **键盘背光**：亮度、8 色预设、常亮/呼吸/闪烁/波浪灯效
-- **Flexikey 宏键**：自定义宏键预设管理与持久化
-- **设置**：刷新间隔、护眼蓝光过滤档位、配置持久化、硬件能力探测展示
+## 功能与协议对应关系
+
+| 功能 | 原版实现来源 | 本重构协议调用 |
+|---|---|---|
+| 电源模式（省电/安静/性能/娱乐） | FnKey.exe `ChangePowerMode` | AppSettings 1/1 持久化 + `WMI 121/25`（性能模式附带 DTT `0x80`、涡轮风扇 `0x40` 位） |
+| 风扇遥测（CPU/GPU 转速、占空比、温度） | FanSpeedSetting.exe `Read_WMI12` | `GetWMIPackage(12)` 大端转速字段解析 |
+| 风扇模式（自动/最大/静音/自定义） | FanSpeedSetting.exe `SetFanMode` | `WMI 121/1` + AppSettings 4/5 |
+| 自定义风扇曲线 T2/D2/T3/D3 | FanSpeedSetting.exe `Write_WMI14`/`Load_Rxx` | `SetWMIPackage(14)` 256 字节曲线包（含三段斜率 R12/R23/R34）+ AppSettings 第 4 页 |
+| 电池健康数据包 | BatteryPackUtility.exe | `GetWMIPackage(7)`（设计/满充容量、循环次数、状态）+ `GetSystemPowerStatus` |
+| Flexicharger 充电养护 | 主程序 `SetFlexiCharger` | `命令 4/31` 载荷 `[31, 启用, 起始%, 截止%]`；状态读 `WMI 17` 的 `0xD0/0xD1` |
+| GPU 输出切换（仅核显/独显直连/MSHybrid/动态） | 主程序 GPU Switch 区 | `命令 4/21` 查询当前值与能力位图，`命令 4/22` 写入模式（重启生效） |
+| RGB 键盘（三区颜色/4 档亮度/7 种灯效） | LedKeyboardSetting.exe `RGBKB` | `命令 103`：分区寄存器 240/241/242、亮度 `0xF4000000+47/95/143/191`、灯效编码逐位一致；状态持久化 AppSettings 第 2 页；白背光机型使用 `命令 39` |
+| 护眼蓝光过滤 | 主程序 Blue Light 设置 | Windows GDI `SetDeviceGammaRamp` 伽马校正 |
+| 机型能力探测 | GPUOverclocking.exe `Init_WMI` + 主程序 `Init_WMI` | AppSettings 第 7 页特性清单（版本 0x0100 时解析涡轮风扇/四模式位/GPU 切换/慢速风扇/简单 GPU OC 等标志）并探测 WMI 13 |
+
+## 逆向还原的 DCHU 通信协议
+
+原版技术栈：`CC30 UWP 应用` → `InsydeDCHU.dll`（P/Invoke）→ `DeviceIoControl` → `AcpiBridge.sys`
+（KMDF 驱动，设备接口 GUID `86994c74-ad43-4812-b7e7-0c420b5c5fd7`，硬件 ID `ACPI\CLV0001`）。
+
+本重构在 [`crates/cc30-hal/src/dchu.rs`](crates/cc30-hal/src/dchu.rs) 中逐字节复刻：
+
+- **设备路径**：`\\?\ACPI#CLV0001#1#{86994c74-ad43-4812-b7e7-0c420b5c5fd7}`
+- **IOCTL `0x322400`**：ACPI `_DSM` 方法调用
+  - 输入 `0x420` 字节：GUID `93F224E4-FBDC-4BBF-ADD6-DB71BDC0AFAD` + `0x10` u32 0 +
+    `"_DSM"` + `0x18` 命令号 + `0x1C` `0x0104` + `0x1E` `0x01000002` + `0x22` 256 字节载荷
+  - 输出 `0x40C` 字节：偏移 8 为条目数，随后为 `{u16 tag, u16 len, payload}` TLV 列表
+    （tag 0 = 整数结果，tag 2 = 字节数组结果，步进 `4 + max(len, 4)`）
+- **IOCTL `0x32240C`**：AppSettings 持久化区（16 页 × 256 字节）
+  - 读：12 字节请求 `{0, offset=0, len=0x1000}`，返回 4096 字节全量设置
+  - 写：`0x1008` 字节请求 `{1, u16 全局偏移, u16 长度, 数据}`
+- **IOCTL `0x322404`/`0x322408`**：硬件事件等待/通知值读取（协议保留定义）
+
+内置单元测试覆盖请求帧布局、TLV 解析、AppSettings 页偏移、WMI 7/12/13/17 数据解析、
+风扇曲线斜率、RGB 编码/亮度/灯效、电源模式标志位、GPU 切换与 Flexicharger 载荷。
 
 ## 架构
 
 ```
 cc30-rs/
 ├── crates/cc30-core   # 平台无关层：领域模型、配置持久化、事件、Tokio 监控服务
-├── crates/cc30-hal    # 硬件抽象层：HwBackend trait + 平台后端
-│   ├── mock           #   模拟后端（开发/演示/无特权环境）
-│   ├── linux          #   sysfs(hwmon/power_supply/cpufreq) + /proc/stat + NVML
-│   ├── windows        #   WMI 监控 + powercfg 电源方案（厂商 EC 接口预留钩子）
-│   └── macos          #   低成本兼容：探测失败自动回退 Mock
+├── crates/cc30-hal    # 硬件抽象层
+│   ├── dchu.rs        #   DCHU 协议编解码（原版 InsydeDCHU.dll / AcpiBridge.sys 格式）
+│   ├── windows.rs     #   Windows 真实后端：直接 DeviceIoControl 对接 AcpiBridge
+│   ├── mock.rs        #   模拟后端（开发/演示/无驱动环境）
+│   ├── linux.rs       #   Linux sysfs + NVML 监控与通用风扇/电池阈值
+│   └── macos.rs       #   低成本兼容：探测失败自动回退 Mock
 ├── crates/cc30-app    # GPUI 应用：界面、自绘图标、Tokio 桥接、CLI
 └── vendor/xattr       # 第三方依赖本地修补（libc >= 0.2.190 移除 ENOATTR 常量问题）
 ```
 
-设计要点：
+## 平台支持与已知限制
 
-- **软硬件解耦**：`cc30-core` 的 `HwBackend` trait 定义全部控制接口，各平台后端按能力如实上报，不支持的项在 UI 上禁用并提示原因
-- **双运行时桥接**：Tokio 独立线程运行监控服务，经 `watch`/`mpsc`/`broadcast` 通道与 GPUI 主线程通信
-- **跨平台**：不硬编码系统路径，配置经 `dirs` 解析到系统配置目录；不依赖特定 Shell 或发行版
-- **行尾统一 LF**
+- **Windows（本机完整控制）**：需要系统已安装官方 CC30 的 `AcpiBridge.sys` 驱动
+  （即安装过 `05_CC30.zip` 内的驱动组件）。驱动缺失时自动回退 Mock 并打印原因。
+- **Linux / macOS**：CC30 的硬件控制面是 Windows AcpiBridge 驱动私有接口，
+  Linux 后端仅提供 sysfs / NVML 通用监控、风扇 pwm（可写时）与通用电池阈值，
+  不冒充支持 CC30 专属曲线/RGB/GPU 切换；可使用 `--mock` 完整预览界面交互。
+- **未接入的厂商私有运行库**（界面中如实置灰并提示，不伪造成功）：
+  - GPU 超频：原版通过 `NVGPU_DLL.dll`（NVAPI 私有 P/Invoke）写核心/显存偏移；
+  - CPU 超频：原版通过 `IntelOverclockingSDK.dll`（Intel XTU）或 AMD 手动模式命令；
+  - Flexikey 宏注入：原版通过 `LaunchFlexikey` + HID 过滤驱动下发按键映射。
 
 ## 构建与运行
 
@@ -63,13 +96,10 @@ cargo run -p cc30-app -- --interval=500
 ## 测试
 
 ```bash
-cargo test -p cc30-core -p cc30-hal
+cargo test --workspace
+# Windows 后端交叉类型检查（需要安装 x86_64-pc-windows-gnu 标准库）
+cargo check -p cc30-hal --target x86_64-pc-windows-gnu
 ```
-
-## 说明
-
-- 本项目的 `cc30-hal` 后端按各平台公开接口实现监控与控制，厂商私有 EC 能力（如：背光、风扇占空比、超频）在对应后端中作为可扩展钩子预留，未登记时明确报告"不支持"而非伪造成功
-- `vendor/xattr` 为上游 `xattr 0.2.3` 的本地副本，仅修正 Linux 下 `ENOATTR` 常量兼容性，许可证与版权归原作者所有
 
 ## 许可证
 

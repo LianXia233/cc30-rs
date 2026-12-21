@@ -13,12 +13,13 @@ use crate::model::*;
 #[derive(Debug, Clone)]
 pub enum Command {
     SetPowerMode(PowerMode),
-    SetFanMode { fan: FanIndex, mode: FanMode },
-    SetFanDuty { fan: FanIndex, duty_pct: u8 },
+    SetFanMode(FanMode),
+    SetFanCurve { fan: FanIndex, curve: FanCurve },
     SetChargeLimit(ChargeLimit),
     SetKeyboardBacklight(BacklightState),
     SetGpuMode(GpuMode),
     ApplyOverclock(OverclockProfile),
+    SetBlueLight(u8),
 }
 
 impl Command {
@@ -26,14 +27,25 @@ impl Command {
     pub fn describe(&self) -> String {
         match self {
             Command::SetPowerMode(m) => format!("电源模式 → {}", m.label()),
-            Command::SetFanMode { fan, mode } => format!("{} → {:?} 模式", fan.label(), mode),
-            Command::SetFanDuty { fan, duty_pct } => format!("{} 占空比 → {duty_pct}%", fan.label()),
+            Command::SetFanMode(mode) => format!("风扇模式 → {}", mode.label()),
+            Command::SetFanCurve { fan, .. } => format!("{} 自定义曲线", fan.label()),
             Command::SetChargeLimit(l) => {
-                format!("电池养护区间 {}%-{}%", l.start_pct, l.stop_pct)
+                if l.enabled {
+                    format!("Flexicharger 开启 {}%-{}%", l.start_pct, l.stop_pct)
+                } else {
+                    "Flexicharger 关闭".to_string()
+                }
             }
             Command::SetKeyboardBacklight(_) => "键盘背光".to_string(),
             Command::SetGpuMode(m) => format!("GPU 输出 → {}", m.label()),
             Command::ApplyOverclock(_) => "超频配置".to_string(),
+            Command::SetBlueLight(level) => {
+                if *level == 0 {
+                    "护眼蓝光过滤关闭".to_string()
+                } else {
+                    format!("护眼蓝光过滤 → {level}%")
+                }
+            }
         }
     }
 }
@@ -115,12 +127,13 @@ pub fn spawn_service(
 async fn execute_command(backend: &dyn HwBackend, cmd: &Command) -> anyhow::Result<()> {
     match cmd {
         Command::SetPowerMode(m) => backend.set_power_mode(*m).await,
-        Command::SetFanMode { fan, mode } => backend.set_fan_mode(*fan, *mode).await,
-        Command::SetFanDuty { fan, duty_pct } => backend.set_fan_duty(*fan, *duty_pct).await,
+        Command::SetFanMode(mode) => backend.set_fan_mode(*mode).await,
+        Command::SetFanCurve { fan, curve } => backend.set_fan_curve(*fan, curve).await,
         Command::SetChargeLimit(l) => backend.set_charge_limit(*l).await,
         Command::SetKeyboardBacklight(s) => backend.set_keyboard_backlight(s).await,
         Command::SetGpuMode(m) => backend.set_gpu_mode(*m).await,
         Command::ApplyOverclock(oc) => backend.apply_overclock(oc).await,
+        Command::SetBlueLight(level) => backend.set_blue_light(*level).await,
     }
 }
 
@@ -184,7 +197,7 @@ mod tests {
         assert_eq!(rx.borrow().as_ref().unwrap().cpu.temp_c, Some(55.0));
 
         // 发送命令并等待生效
-        handle.command_tx.send(Command::SetPowerMode(PowerMode::Game)).await.unwrap();
+        handle.command_tx.send(Command::SetPowerMode(PowerMode::Performance)).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if let Ok(ev) = handle.event_rx.recv().await {

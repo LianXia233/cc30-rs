@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use cc30_core::backend::{BackendKind, HwBackend};
 
+pub mod dchu;
 pub mod mock;
 
 #[cfg(target_os = "linux")]
@@ -38,7 +39,7 @@ fn create_auto_backend() -> Arc<dyn HwBackend> {
     {
         match windows::WindowsBackend::new() {
             Ok(backend) => return Arc::new(backend),
-            Err(e) => eprintln!("[cc30-hal] Windows WMI 后端初始化失败，回退 Mock：{e}"),
+            Err(e) => eprintln!("[cc30-hal] Windows AcpiBridge/DCHU 后端初始化失败，回退 Mock：{e}"),
         }
     }
     #[cfg(target_os = "macos")]

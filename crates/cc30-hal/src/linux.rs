@@ -151,12 +151,15 @@ impl HwBackend for LinuxBackend {
         Capabilities {
             // 内核 pwm 接口可用且可写才开放风扇控制
             fan_control: self.pwm_writable && !self.fan_pwm_paths.is_empty(),
+            // 自定义温度曲线依赖 CC30 的 WMI 14 协议，通用 sysfs 后端不提供
+            fan_curve: false,
             // 电源模式可经 power-profiles-daemon 平台侧扩展，此处保守关闭
             power_mode: false,
             overclocking: false,
             gpu_switch: false,
             battery_limit: self.battery_dir.is_some(),
             keyboard_backlight: false,
+            rgb_keyboard: false,
         }
     }
 
@@ -179,12 +182,26 @@ impl HwBackend for LinuxBackend {
         let battery = self
             .battery_dir
             .as_deref()
-            .map(|dir| BatteryStatus {
-                pct: read_u32(&dir.join("capacity")).map(|v| v as u8),
-                charging: fs::read_to_string(dir.join("status"))
-                    .ok()
-                    .map(|s| s.trim() == "Charging"),
-                charge_limit: read_u32(&dir.join("charge_control_end_threshold")).map(|v| v as u8),
+            .map(|dir| {
+                let status = fs::read_to_string(dir.join("status")).ok();
+                let ac_online = status.as_deref().map(|s| s.trim() == "Charging" || s.trim() == "Full");
+                let charging = status.as_deref().map(|s| s.trim() == "Charging");
+                let stop = read_u32(&dir.join("charge_control_end_threshold")).map(|v| v as u8);
+                BatteryStatus {
+                    pct: read_u32(&dir.join("capacity")).map(|v| v as u8),
+                    charging,
+                    ac_online,
+                    cycle_count: read_u32(&dir.join("cycle_count")).map(|v| v as u16),
+                    design_capacity_mwh: read_u32(&dir.join("charge_full_design"))
+                        .or_else(|| read_u32(&dir.join("energy_full_design"))),
+                    full_capacity_mwh: read_u32(&dir.join("charge_full"))
+                        .or_else(|| read_u32(&dir.join("energy_full"))),
+                    charge_limit: stop.map(|stop_pct| ChargeLimit {
+                        enabled: stop_pct < 100,
+                        start_pct: if stop_pct < 100 { stop_pct.saturating_sub(10).max(30) } else { 70 },
+                        stop_pct,
+                    }),
+                }
             })
             .unwrap_or_default();
 
@@ -196,68 +213,56 @@ impl HwBackend for LinuxBackend {
             gpu,
             fans,
             battery,
-            power_mode: PowerMode::Office,
-            gpu_mode: GpuMode::Hybrid,
+            power_mode: PowerMode::Quiet,
+            gpu_mode: GpuMode::MsHybrid,
+            gpu_switch_mask: 0,
             capabilities: self.capabilities(),
         })
     }
 
-    async fn set_fan_mode(&self, fan: FanIndex, mode: FanMode) -> anyhow::Result<()> {
+    async fn set_fan_mode(&self, mode: FanMode) -> anyhow::Result<()> {
         if !self.pwm_writable {
             return Err(unsupported("风扇控制（需要 root 权限或 hwmon pwm 读写授权）"));
         }
-        let idx = match fan {
-            FanIndex::Cpu => 0,
-            FanIndex::Gpu => 1,
-        };
-        let Some(pwm) = self.fan_pwm_paths.get(idx) else {
-            anyhow::bail!("未找到 {idx} 号风扇的 pwm 控制文件");
-        };
-        // pwmN_enable: 0=全速, 1=手动, 2+=自动（芯片相关，写 2 失败时尝试 0）
-        let enable_path = pwm.with_file_name(format!("{}_enable", file_name(pwm)));
-        match mode {
-            FanMode::Auto => {
-                if enable_path.exists() {
-                    fs::write(&enable_path, "2")
-                        .or_else(|_| fs::write(&enable_path, "0"))?;
+        if mode == FanMode::Custom {
+            return Err(unsupported("自定义温度曲线（通用 sysfs 后端不提供 CC30 WMI 14 曲线接口）"));
+        }
+        if self.fan_pwm_paths.is_empty() {
+            anyhow::bail!("未找到可用的 pwm 控制文件");
+        }
+        for pwm in &self.fan_pwm_paths {
+            let enable_path = pwm.with_file_name(format!("{}_enable", file_name(pwm)));
+            match mode {
+                // pwmN_enable: 0=全速, 1=手动, 2+=自动（芯片相关，写 2 失败时尝试 0）
+                FanMode::Auto => {
+                    if enable_path.exists() {
+                        fs::write(&enable_path, "2")
+                            .or_else(|_| fs::write(&enable_path, "0"))?;
+                    }
                 }
-            }
-            FanMode::FullSpeed => {
-                if enable_path.exists() {
-                    fs::write(&enable_path, "0")?;
-                } else {
-                    fs::write(pwm, "255")?;
+                FanMode::Max => {
+                    if enable_path.exists() {
+                        fs::write(&enable_path, "0")?;
+                    } else {
+                        fs::write(pwm, "255")?;
+                    }
                 }
-            }
-            FanMode::Custom => {
-                if enable_path.exists() {
-                    fs::write(&enable_path, "1")?;
+                FanMode::Silent => {
+                    if enable_path.exists() {
+                        fs::write(&enable_path, "1")?;
+                    }
+                    fs::write(pwm, format!("{}", 255 * 30 / 100))?;
                 }
+                FanMode::Custom => unreachable!(),
             }
         }
-        Ok(())
-    }
-
-    async fn set_fan_duty(&self, fan: FanIndex, duty_pct: u8) -> anyhow::Result<()> {
-        if !self.pwm_writable {
-            return Err(unsupported("风扇控制（需要 root 权限或 hwmon pwm 读写授权）"));
-        }
-        if duty_pct > 100 {
-            anyhow::bail!("风扇占空比必须在 0-100 之间");
-        }
-        let idx = match fan {
-            FanIndex::Cpu => 0,
-            FanIndex::Gpu => 1,
-        };
-        let Some(pwm) = self.fan_pwm_paths.get(idx) else {
-            anyhow::bail!("未找到 {idx} 号风扇的 pwm 控制文件");
-        };
-        fs::write(pwm, format!("{}", duty_pct * 255 / 100))?;
         Ok(())
     }
 
     async fn set_charge_limit(&self, limit: ChargeLimit) -> anyhow::Result<()> {
-        limit.validate().map_err(anyhow::Error::msg)?;
+        if limit.enabled {
+            limit.validate().map_err(anyhow::Error::msg)?;
+        }
         let Some(dir) = &self.battery_dir else {
             return Err(unsupported("电池阈值（未找到电池设备）"));
         };
@@ -265,7 +270,8 @@ impl HwBackend for LinuxBackend {
         if !path.exists() {
             return Err(unsupported("电池阈值（内核未暴露 charge_control_end_threshold）"));
         }
-        fs::write(&path, format!("{}", limit.stop_pct))?;
+        let stop = if limit.enabled { limit.stop_pct } else { 100 };
+        fs::write(&path, format!("{stop}"))?;
         Ok(())
     }
 

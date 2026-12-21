@@ -19,5 +19,4 @@ anyhow = { workspace = true }
 async-trait = "0.1"
 nvml-wrapper = { version = "0.11", optional = true }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-wmi = "0.17"
+# Windows 后端直接调用 Win32 FFI（CreateFileW/DeviceIoControl/GDI），无需额外 crate
