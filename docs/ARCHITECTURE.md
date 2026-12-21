@@ -149,10 +149,14 @@ GPUI 在主线程渲染，Tokio 在独立线程运行监控服务（[`RuntimeBri
 - `RootView` 持有配置、服务句柄、最新快照、当前页面、后端名称与通知队列；
 - 两个后台泵任务分别监听 `snapshot_rx` 与 `event_rx`，通过 `cx.update` 回到 UI 线程并 `cx.notify()`；
 - `Page` 枚举包含 8 个页面：仪表盘、电源、风扇、GPU 切换、电池、键盘、Flexikey、设置；
-- `theme.rs` 定义默认白色浅色主题的调色板与字号；
+- `theme.rs` 移植 FlClash / `prism_ui` 的浅色配色与动效参数：种子色 `#F44847` 的
+  Material 3 vivid 色板（`surfaceContainer` / `surfaceBright` / `surfaceContainerHigh` 等
+  表面层级）、28px 大卡片圆角、三层柔和投影（`shadow_e1/e2/mark`）以及 220ms 页面淡入、
+  300ms 导航指示强调缓动、320ms 仪表条填充、260ms 通知滑入与循环呼吸加载动画；
 - `icons.rs` 在 24×24 网格上用 `PathBuilder` 自绘全部功能图标与品牌标识；
-- `widgets.rs` 提供卡片、仪表条、按钮、步进按钮、分段选择器、面板等通用组件；
-- `pages.rs` 负责页面状态到界面的映射与交互回调。
+- `widgets.rs` 提供 FlClash 风格圆角卡片、胶囊按钮、分段选择器、状态徽标与动画仪表条；
+- `pages.rs` 负责页面状态到界面的映射与交互回调；
+- `mod.rs` 管理侧边栏胶囊选中态、页面切换过渡与右下角浮动通知栈。
 
 ## 7. 扩展功能指引
 

@@ -1,4 +1,4 @@
-//! 主界面：侧边栏导航 + 页面路由 + 服务数据绑定。
+//! 主界面：FlClash 风格侧边导航 + 页面路由 + 服务数据绑定 + 过渡动效。
 
 pub mod icons;
 pub mod pages;
@@ -7,6 +7,7 @@ pub mod widgets;
 
 use std::collections::VecDeque;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use cc30_core::config::AppConfig;
@@ -15,7 +16,7 @@ use cc30_core::model::*;
 use cc30_core::service::{Command, ServiceHandle};
 
 use icons::IconKind;
-use theme::{FontSize, Theme};
+use theme::{FontSize, Motion, Theme};
 
 /// 侧边栏页面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,9 +77,11 @@ pub struct RootView {
     pub handle: ServiceHandle,
     pub snapshot: Option<MonitorSnapshot>,
     pub page: Page,
+    /// 页面切换序号：驱动页面/导航选中态过渡动画重新播放。
+    pub page_seq: u64,
     /// 硬件后端名称（来自 BackendReady 事件）
     pub backend_name: String,
-    /// 通知中心（右侧最近 5 条事件）
+    /// 通知中心（最近 5 条事件）
     pub notices: VecDeque<(String, bool)>,
 }
 
@@ -89,6 +92,7 @@ impl RootView {
             handle,
             snapshot: None,
             page: Page::Dashboard,
+            page_seq: 0,
             backend_name: "连接中…".to_string(),
             notices: VecDeque::new(),
         };
@@ -168,11 +172,47 @@ impl RootView {
         .detach();
         cx.notify();
     }
+
+    /// 切换页面（触发页面淡入与导航指示过渡）。
+    fn goto(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+        }
+        self.page_seq = self.page_seq.wrapping_add(1);
+        cx.notify();
+    }
 }
 
 impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page;
+        let seq = self.page_seq;
+
+        let content = match page {
+            Page::Dashboard => pages::render_dashboard(self, cx),
+            Page::Power => pages::render_power(self, cx),
+            Page::Fans => pages::render_fans(self, cx),
+            Page::Gpu => pages::render_gpu(self, cx),
+            Page::Battery => pages::render_battery(self, cx),
+            Page::Keyboard => pages::render_keyboard(self, cx),
+            Page::Flexikey => pages::render_flexikey(self, cx),
+            Page::Settings => pages::render_settings(self, cx),
+        };
+
+        // 页面切换淡入 + 轻微上移（FlClash fadeTab 过渡）
+        let animated_page = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(content)
+            .with_animation(
+                SharedString::from(format!("page-{page:?}-{seq}")),
+                Motion::page_enter(),
+                |el, t| {
+                    el.opacity(t)
+                        .mt(px((1.0 - Motion::ease_out_cubic(t)) * 10.0))
+                },
+            );
 
         div()
             .flex()
@@ -183,116 +223,199 @@ impl Render for RootView {
             .child(render_sidebar(self, cx))
             .child(
                 div()
-                    .id("main-scroll")
+                    .relative()
                     .flex_1()
+                    .h_full()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .p_6()
-                    .gap_4()
-                    .overflow_y_scroll()
-                    .child(widgets::section_title(page.icon(), page.title(), ""))
-                    .child(match page {
-                        Page::Dashboard => pages::render_dashboard(self, cx),
-                        Page::Power => pages::render_power(self, cx),
-                        Page::Fans => pages::render_fans(self, cx),
-                        Page::Gpu => pages::render_gpu(self, cx),
-                        Page::Battery => pages::render_battery(self, cx),
-                        Page::Keyboard => pages::render_keyboard(self, cx),
-                        Page::Flexikey => pages::render_flexikey(self, cx),
-                        Page::Settings => pages::render_settings(self, cx),
-                    })
-                    .child(render_notices(self)),
+                    .child(
+                        div()
+                            .id("main-scroll")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .px(px(28.0))
+                            .pt_6()
+                            .pb(px(96.0))
+                            .gap_4()
+                            .overflow_y_scroll()
+                            .child(widgets::section_title(page.icon(), page.title(), ""))
+                            .child(animated_page),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_6()
+                            .right_6()
+                            .child(render_notices(self)),
+                    ),
             )
     }
 }
 
-/// 左侧导航栏。
+/// 左侧导航栏（FlClash 圆角胶囊选中态）。
 fn render_sidebar(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElement {
     let backend = view.backend_name.clone();
+    let page_seq = view.page_seq;
+    let is_mock = backend.to_lowercase().contains("mock")
+        || backend.to_lowercase().contains("simulat");
 
     let items: Vec<AnyElement> = Page::ALL
         .iter()
         .map(|page| {
-            let selected = *page == view.page;
-            div()
-                .id(SharedString::from(format!("nav-{:?}", page)))
+            let page = *page;
+            let selected = page == view.page;
+            let item = div()
+                .id(SharedString::from(format!("nav-{page:?}")))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                    view.page = *page;
-                    cx.notify();
+                    view.goto(page, cx);
                 }))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .px_4()
-                .py_3()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded(px(18.0))
                 .text_size(px(FontSize::MD))
-                .text_color(rgb(if selected { 0xffffff } else { Theme::TEXT }))
-                .bg(rgb(if selected { Theme::ACCENT } else { Theme::SIDEBAR }))
-                .hover(|s| {
-                    s.bg(rgb(if selected { Theme::ACCENT } else { Theme::CARD_HOVER }))
+                .text_color(rgb(if selected {
+                    Theme::ON_ACCENT_CONTAINER
+                } else {
+                    Theme::TEXT
+                }))
+                .font_weight(if selected {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .when(selected, |el| el.bg(rgb(Theme::ACCENT_CONTAINER)))
+                .when(!selected, |el| {
+                    el.hover(|s| s.bg(rgba(Theme::alpha(Theme::TEXT, 0.05))))
                 })
                 .child(icons::icon(
                     page.icon(),
-                    18.0,
-                    if selected { 0xffffff } else { Theme::TEXT_DIM },
+                    19.0,
+                    if selected {
+                        Theme::ACCENT
+                    } else {
+                        Theme::TEXT_DIM
+                    },
                 ))
-                .child(page.title().to_string())
+                .child(page.title().to_string());
+
+            if selected {
+                item.with_animation(
+                    SharedString::from(format!("nav-anim-{page:?}-{page_seq}")),
+                    Motion::nav_select(),
+                    |el, t| {
+                        el.bg(rgb(Theme::mix(
+                            Theme::SIDEBAR,
+                            Theme::ACCENT_CONTAINER,
+                            t,
+                        )))
+                        .opacity(0.72 + 0.28 * t)
+                    },
+                )
                 .into_any_element()
+            } else {
+                item.into_any_element()
+            }
         })
         .collect();
 
+    let (status_dot, status_bg, status_fg) = if is_mock {
+        (
+            Theme::WARN,
+            Theme::WARN_CONTAINER,
+            Theme::mix(Theme::TEXT, Theme::WARN, 0.35),
+        )
+    } else {
+        (
+            Theme::OK,
+            Theme::OK_CONTAINER,
+            Theme::mix(Theme::TEXT, Theme::OK, 0.35),
+        )
+    };
+
     div()
-        .w(px(216.0))
+        .w(px(228.0))
         .flex_shrink_0()
+        .h_full()
         .flex()
         .flex_col()
         .bg(rgb(Theme::SIDEBAR))
         .border_r_1()
-        .border_color(rgb(Theme::BORDER))
+        .border_color(rgba(Theme::alpha(Theme::OUTLINE_VARIANT, 0.35)))
         .child(
             div()
                 .px_5()
-                .py_5()
+                .pt_6()
+                .pb_4()
                 .flex()
                 .flex_col()
-                .child(label_brand())
-                .child(widgets::label(&backend, FontSize::XS, Theme::TEXT_DIM)),
-        )
-        .child(div().flex().flex_col().flex_1().children(items))
-        .child(
-            div()
-                .px_5()
-                .py_4()
-                .child(widgets::label("Rust · Tokio · GPUI", FontSize::XS, Theme::TEXT_DIM)),
-        )
-        .into_any_element()
-}
-
-fn label_brand() -> AnyElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .pb_1()
-        .child(icons::brand_mark(30.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
+                .gap_3()
                 .child(
                     div()
-                        .text_size(px(FontSize::LG))
-                        .text_color(rgb(Theme::TEXT))
-                        .child("CC30 控制中心"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(icons::brand_mark(34.0))
+                        .child(
+                            div()
+                                .text_size(px(17.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(Theme::TEXT))
+                                .child("CC30 控制中心"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .bg(rgb(status_bg))
+                        .child(
+                            div()
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(rgb(status_dot)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FontSize::XS))
+                                .text_color(rgb(status_fg))
+                                .child(backend),
+                        ),
                 ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .flex_1()
+                .children(items),
+        )
+        .child(
+            div().px_5().py_4().child(
+                div()
+                    .text_size(px(FontSize::XS))
+                    .text_color(rgb(Theme::TEXT_MUTED))
+                    .child("Rust · Tokio · GPUI"),
+            ),
         )
         .into_any_element()
 }
 
-/// 右下角通知堆栈。
+/// 右下角浮动通知栈（FlClash 风格圆角胶囊 + 滑入动画）。
 fn render_notices(view: &RootView) -> AnyElement {
     if view.notices.is_empty() {
         return div().into_any_element();
@@ -300,22 +423,47 @@ fn render_notices(view: &RootView) -> AnyElement {
     let items: Vec<AnyElement> = view
         .notices
         .iter()
-        .map(|(text, ok)| {
-            div()
+        .enumerate()
+        .map(|(i, (text, ok))| {
+            let accent = if *ok { Theme::OK } else { Theme::DANGER };
+            let toast = div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .px_3()
-                .py_2()
-                .rounded_md()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .rounded(px(16.0))
                 .bg(rgb(Theme::CARD))
                 .border_1()
-                .border_color(rgb(if *ok { Theme::OK } else { Theme::DANGER }))
-                .text_size(px(FontSize::SM))
-                .text_color(rgb(if *ok { Theme::OK } else { Theme::DANGER }))
-                .child(text.clone())
+                .border_color(rgba(Theme::alpha(accent, 0.28)))
+                .shadow(Theme::shadow_e2())
+                .child(
+                    div()
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(rgb(accent)),
+                )
+                .child(
+                    div()
+                        .text_size(px(FontSize::SM))
+                        .text_color(rgb(Theme::TEXT))
+                        .child(text.clone()),
+                );
+            toast
+                .with_animation(
+                    SharedString::from(format!("toast-{i}-{text}")),
+                    Motion::toast_in(),
+                    |el, t| el.opacity(t).mr(px((1.0 - t) * 14.0)),
+                )
                 .into_any_element()
         })
         .collect();
-    div().flex().flex_col().gap_1().pt_2().children(items).into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_2()
+        .children(items)
+        .into_any_element()
 }

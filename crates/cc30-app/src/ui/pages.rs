@@ -7,7 +7,7 @@ use cc30_core::model::*;
 use cc30_core::service::Command;
 
 use super::icons::IconKind;
-use super::theme::{FontSize, Theme};
+use super::theme::{FontSize, Motion, Theme};
 use super::widgets::*;
 use super::RootView;
 
@@ -16,11 +16,21 @@ fn snap<'a>(view: &'a RootView) -> Option<&'a MonitorSnapshot> {
     view.snapshot.as_ref()
 }
 
-/// 未获取快照时的占位。
+/// 未获取快照时的占位（呼吸动画）。
 fn loading() -> AnyElement {
     div()
         .p_8()
-        .child(label("正在连接硬件服务…", FontSize::MD, Theme::TEXT_DIM))
+        .child(
+            div()
+                .text_size(px(FontSize::MD))
+                .text_color(rgb(Theme::TEXT_DIM))
+                .child("正在连接硬件服务…")
+                .with_animation(
+                    SharedString::from("loading-pulse"),
+                    Motion::pulse(),
+                    |el, t| el.opacity(t),
+                ),
+        )
         .into_any_element()
 }
 
@@ -292,24 +302,33 @@ pub fn render_fans(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElemen
                 .flex_col()
                 .gap_3()
                 .p_4()
-                .bg(rgb(Theme::CARD))
-                .border_1()
-                .border_color(rgb(Theme::BORDER))
-                .rounded_md()
+                .bg(rgb(Theme::SURFACE))
+                .rounded(px(Theme::RADIUS_BLOCK))
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .justify_between()
                         .items_center()
-                        .child(label(fan.label(), FontSize::MD, Theme::TEXT))
-                        .child(label(
-                            status.rpm.map(|r| format!("{r} RPM")).unwrap_or_else(|| "--".into()),
-                            FontSize::LG,
-                            Theme::ACCENT,
-                        )),
+                        .child(label_semibold(fan.label(), FontSize::MD, Theme::TEXT))
+                        .child(
+                            div()
+                                .text_size(px(FontSize::LG))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(Theme::ACCENT))
+                                .child(
+                                    status
+                                        .rpm
+                                        .map(|r| format!("{r} RPM"))
+                                        .unwrap_or_else(|| "--".into()),
+                                ),
+                        ),
                 )
-                .child(gauge_bar((status.duty_pct.unwrap_or(0) as f32) / 100.0, Theme::ACCENT))
+                .child(gauge_bar(
+                    &format!("fan-bar-{i}"),
+                    (status.duty_pct.unwrap_or(0) as f32) / 100.0,
+                    Theme::ACCENT,
+                ))
                 .when(global_mode == FanMode::Custom && curve_enabled, |el| {
                     el.child(curve_row("拐点温度 T2", format!("{}℃", curve.t2), "t2-dec", "t2-inc", 0))
                         .child(curve_row("拐点转速 D2", format!("{}%", curve.d2), "d2-dec", "d2-inc", 1))
@@ -438,8 +457,17 @@ pub fn render_battery(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEle
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w(px(190.0))
                         .gap_2()
-                        .child(label(format!("充电起始 {}%", limit.start_pct), FontSize::MD, Theme::TEXT))
+                        .p_4()
+                        .rounded(px(Theme::RADIUS_BLOCK))
+                        .bg(rgb(Theme::SURFACE))
+                        .child(label_semibold(
+                            format!("充电起始 {}%", limit.start_pct),
+                            FontSize::MD,
+                            Theme::TEXT,
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -467,8 +495,17 @@ pub fn render_battery(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEle
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w(px(190.0))
                         .gap_2()
-                        .child(label(format!("充电截止 {}%", limit.stop_pct), FontSize::MD, Theme::TEXT))
+                        .p_4()
+                        .rounded(px(Theme::RADIUS_BLOCK))
+                        .bg(rgb(Theme::SURFACE))
+                        .child(label_semibold(
+                            format!("充电截止 {}%", limit.stop_pct),
+                            FontSize::MD,
+                            Theme::TEXT,
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -551,8 +588,13 @@ pub fn render_keyboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
                 .size(px(34.0))
                 .rounded(px(17.0))
                 .bg(rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32))
-                .border_1()
-                .border_color(rgb(if *c == primary { Theme::ACCENT } else { Theme::BORDER }))
+                .border_2()
+                .border_color(if *c == primary {
+                    rgb(Theme::ACCENT)
+                } else {
+                    rgba(Theme::alpha(Theme::TEXT, 0.08))
+                })
+                .when(*c == primary, |el| el.shadow(Theme::shadow_mark()))
                 .when(enabled, |el| {
                     el.on_click(cx.listener(move |view: &mut RootView, _e, _w, cx| {
                         view.config.keyboard.set_all_color(RgbColor { r, g, b });
@@ -766,10 +808,8 @@ pub fn render_flexikey(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
                 .gap_2()
                 .py_2()
                 .px_3()
-                .bg(rgb(Theme::CARD))
-                .border_1()
-                .border_color(rgb(Theme::BORDER))
-                .rounded_md()
+                .bg(rgb(Theme::SURFACE))
+                .rounded(px(Theme::RADIUS_BLOCK))
                 .child(
                     div()
                         .flex()
@@ -1036,8 +1076,8 @@ fn setting_row(title: &str, control: AnyElement) -> AnyElement {
         .justify_between()
         .py_3()
         .border_b_1()
-        .border_color(rgb(Theme::BORDER))
-        .child(label(title, FontSize::MD, Theme::TEXT))
+        .border_color(rgba(Theme::alpha(Theme::TEXT, 0.07)))
+        .child(label_semibold(title, FontSize::MD, Theme::TEXT))
         .child(control)
         .into_any_element()
 }
