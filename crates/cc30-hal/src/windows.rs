@@ -14,6 +14,7 @@
 //! Flexikey 直接调用厂商私有接口：
 //! * Flexikey：`kb.dll`（`EnableFilter` / `CreateMacroKeyEx` / `CreateStringKey` 等）
 //!
+//! 官方驱动（AcpiBridge 与 HKKbdFltr/HKMouFltr）由 [`crate::drivers`] 自动预装。
 //! CPU/GPU 超频功能不提供。
 
 use std::ffi::c_void;

@@ -8,6 +8,8 @@
 Windows 后端直接复用官方 CC30 安装包中的 **AcpiBridge 驱动接口**（核心控制不依赖厂商 DLL），
 按原版 `InsydeDCHU.dll` / `DCHUService.exe` / 各功能 UWP 子应用的真实协议控制本机硬件；
 Flexikey 则动态加载官方 Flexikey 组件的 `kb.dll` 私有接口。
+所需官方驱动与 `kb.dll` 已内置在仓库 `drivers/` 中，Windows 首次启动时自动按需预装，
+无需另外安装官方 CC30。
 
 ## 功能与协议对应关系
 
@@ -53,27 +55,35 @@ cc30-rs/
 ├── crates/cc30-core   # 平台无关层：领域模型、配置持久化、事件、Tokio 监控服务
 ├── crates/cc30-hal    # 硬件抽象层
 │   ├── dchu.rs        #   DCHU 协议编解码（原版 InsydeDCHU.dll / AcpiBridge.sys 格式）
+│   ├── drivers.rs     #   Windows 官方驱动预装（AcpiBridge / HKKbdFltr / HKMouFltr）
 │   ├── vendor.rs      #   Windows 厂商私有 DLL 动态加载（Flexikey kb.dll）
 │   ├── windows.rs     #   Windows 真实后端：直接 DeviceIoControl 对接 AcpiBridge
 │   ├── mock.rs        #   模拟后端（开发/演示/无驱动环境）
 │   ├── linux.rs       #   Linux sysfs + NVML 监控与通用风扇/电池阈值
 │   └── macos.rs       #   低成本兼容：探测失败自动回退 Mock
 ├── crates/cc30-app    # GPUI 应用：界面、自绘图标、Tokio 桥接、CLI
+├── drivers/           # 官方 05_CC30.zip 内置驱动与 Flexikey 组件（保持原始字节，供签名校验）
+│   ├── AcpiBridge/    #   AcpiBridge.inf / AcpiBridge.sys / acpibridge.cat（ACPI\CLV0001）
+│   ├── HKFltr/        #   HKKbdFltr / HKMouFltr 过滤驱动 + HKFltrInstaller.exe + HKFltrLib.dll
+│   └── Flexikey/      #   kb.dll
 └── vendor/xattr       # 第三方依赖本地修补（libc >= 0.2.190 移除 ENOATTR 常量问题）
 ```
 
 ## 平台支持与已知限制
 
-- **Windows（本机完整控制）**：需要系统已安装官方 CC30 的 `AcpiBridge.sys` 驱动
-  （即安装过 `05_CC30.zip` 内的驱动组件），Flexikey 还需官方 Flexikey 组件提供的 `kb.dll`。
-  驱动缺失时自动回退 Mock 并打印原因。
+- **Windows（本机完整控制）**：无需预先安装官方 CC30。仓库内置官方 `05_CC30.zip` 的
+  `AcpiBridge` 驱动与 Flexikey 所需的 `HKKbdFltr`/`HKMouFltr` 过滤驱动及 `kb.dll`；
+  首次启动会自动检查并预装缺失驱动（通过 UAC 提权，也可手动执行 `cc30 --install-drivers`）。
+  驱动文件解压到 `<本地数据目录>\cc30\drivers`（`kb.dll`/`HKFltrLib.dll` 解压到 `...\cc30\vendor`）。
+  若驱动安装失败（如取消 UAC）则自动回退 Mock 并打印原因。
 - **Linux / macOS**：CC30 的硬件控制面是 Windows AcpiBridge 驱动私有接口，
   Linux 后端仅提供 sysfs / NVML 通用监控、风扇 pwm（可写时）与通用电池阈值，
   不冒充支持 CC30 专属曲线/RGB/GPU 切换；可使用 `--mock` 完整预览界面交互。
-- **Flexikey（Windows 真实接入）**：动态加载官方 CC30 的 `kb.dll`
-  （搜索顺序：`CC30_KB_DLL` → 程序目录 → `CC30_VENDOR_DIR` → UWP 包 `CLEVOCO.Flexikey_` 下
-  `LaunchFlexikey\kb.dll`）。支持按键重映射、按键序列、文本注入与禁用按键；
-  配置持久化在 `cc30/config.json` 的 `flexikey` 字段。未安装官方 Flexikey 组件时界面如实置灰。
+- **Flexikey（Windows 真实接入）**：动态加载 `kb.dll`
+  （搜索顺序：`CC30_KB_DLL` → 程序目录 → `CC30_VENDOR_DIR` → 内置释放的
+  `<本地数据目录>\cc30\vendor\kb.dll` → UWP 包 `CLEVOCO.Flexikey_` 下 `LaunchFlexikey\kb.dll`）。
+  支持按键重映射、按键序列、文本注入与禁用按键；配置持久化在 `cc30/config.json` 的 `flexikey` 字段。
+  所需键鼠过滤驱动与 `kb.dll` 已内置并自动预装。
 - **CPU / GPU 超频：本项目不提供**（按需求不做）。界面不展示超频入口，后端不探测也不写入
   EC/DCHU/AppSettings 的超频项；原版通过 AMD DCHU 4/7 与 `NVGPU_DLL.dll` 实现的信息仅保留为逆向记录。
 - **FnKey.exe（OSD 热键守护进程）**：作为官方独立的覆盖层组件，本重构不包含其 OSD 动画、
@@ -94,9 +104,26 @@ cargo run -p cc30-app -- --headless
 # 强制使用模拟硬件后端
 cargo run -p cc30-app -- --mock
 
+# 手动预装内置官方驱动（Windows，会触发 UAC 提权）
+cargo run -p cc30-app -- --install-drivers
+
 # 覆盖监控轮询间隔（毫秒，范围 200-10000）
 cargo run -p cc30-app -- --interval=500
 ```
+
+## 内置官方驱动说明
+
+`drivers/` 下的文件取自官方 `05_CC30.zip`，未做任何修改（保持原始字节，确保 `.cat`
+驱动签名校验有效）：
+
+- `AcpiBridge/`：`ACPI\CLV0001` 设备驱动（`AcpiBridge.inf` / `AcpiBridge.sys` / `acpibridge.cat`），
+  通过 `pnputil /add-driver <inf> /install` 安装；
+- `HKFltr/`：`HKKbdFltr` 与 `HKMouFltr` 键鼠类过滤驱动及官方 `HKFltrInstaller.exe`，
+  通过 `HKFltrInstaller.exe -install <inf>` 安装并注册 UpperFilters；
+- `Flexikey/kb.dll`：Flexikey 键盘过滤用户态接口，运行时释放并加载。
+
+Windows 首次启动 `cc30`（或执行 `--install-drivers`）时按注册表状态检查是否缺失：
+已安装则跳过，缺失则通过 UAC 提权安装。这些驱动/组件的版权归 Insyde / CLEVO 等原厂商所有。
 
 ## 配置
 

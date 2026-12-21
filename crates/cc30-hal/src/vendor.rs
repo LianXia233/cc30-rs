@@ -196,6 +196,32 @@ pub struct FlexiDriver {
 /// 原版为可编程键同时注册的三组触发键：原始键、`0xE077`、`0xE078`（57463/57464）。
 const FLEXI_ALT_TRIGGERS: [i32; 2] = [57463, 57464];
 
+const BUNDLED_KB_DLL: &[u8] = include_bytes!("../../../drivers/Flexikey/kb.dll");
+const BUNDLED_HKFLTR_LIB: &[u8] = include_bytes!("../../../drivers/HKFltr/HKFltrLib.dll");
+
+/// 释放内置官方 `kb.dll` 与其依赖 `HKFltrLib.dll` 到本地数据目录。
+///
+/// 两者需位于同一目录，`LoadLibraryExW(LOAD_WITH_ALTERED_SEARCH_PATH)` 才能解析依赖。
+fn extract_bundled_kb() -> Option<PathBuf> {
+    let dir = dirs::data_local_dir()
+        .or_else(dirs::cache_dir)?
+        .join("cc30")
+        .join("vendor");
+    std::fs::create_dir_all(&dir).ok()?;
+    let write_if_changed = |name: &str, bytes: &[u8]| -> Option<PathBuf> {
+        let path = dir.join(name);
+        let same = std::fs::metadata(&path)
+            .map(|m| m.len() == bytes.len() as u64)
+            .unwrap_or(false);
+        if !same {
+            std::fs::write(&path, bytes).ok()?;
+        }
+        Some(path)
+    };
+    write_if_changed("HKFltrLib.dll", BUNDLED_HKFLTR_LIB)?;
+    write_if_changed("kb.dll", BUNDLED_KB_DLL)
+}
+
 /// 查找 Flexikey `kb.dll` 的路径（不加载）。
 pub fn find_kb_dll() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -207,6 +233,9 @@ pub fn find_kb_dll() -> Option<PathBuf> {
     }
     if let Ok(dir) = std::env::var("CC30_VENDOR_DIR") {
         candidates.push(PathBuf::from(dir).join("kb.dll"));
+    }
+    if let Some(p) = extract_bundled_kb() {
+        candidates.push(p);
     }
     if let Some(p) = find_package_file("CLEVOCO.Flexikey_", r"LaunchFlexikey\kb.dll") {
         candidates.push(p);

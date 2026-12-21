@@ -12,6 +12,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "windows")]
+pub mod drivers;
+#[cfg(target_os = "windows")]
 mod vendor;
 #[cfg(target_os = "windows")]
 pub mod windows;
@@ -39,6 +41,10 @@ fn create_auto_backend() -> Arc<dyn HwBackend> {
     }
     #[cfg(target_os = "windows")]
     {
+        // 首次运行自动预装官方驱动（AcpiBridge 与 Flexikey 键鼠过滤驱动），已安装则跳过
+        if let Err(e) = drivers::ensure_installed() {
+            eprintln!("[cc30-hal] 官方驱动预装失败，将尝试直接使用现有驱动：{e}");
+        }
         match windows::WindowsBackend::new() {
             Ok(backend) => return Arc::new(backend),
             Err(e) => eprintln!("[cc30-hal] Windows AcpiBridge/DCHU 后端初始化失败，回退 Mock：{e}"),

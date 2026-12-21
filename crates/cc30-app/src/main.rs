@@ -4,6 +4,7 @@
 //! - `cc30`              启动图形界面
 //! - `cc30 --headless`   无界面守护模式，向 stdout 打印监控快照（适配无显示环境/远程调试）
 //! - `cc30 --mock`       强制使用模拟硬件后端
+//! - `cc30 --install-drivers` 预装内置官方驱动（AcpiBridge / HKKbdFltr / HKMouFltr，仅 Windows）
 //! - `cc30 --interval=N` 覆盖监控轮询间隔（毫秒）
 
 mod bridge;
@@ -20,6 +21,20 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let headless = args.iter().any(|a| a == "--headless");
     let force_mock = args.iter().any(|a| a == "--mock");
+    let install_drivers = args.iter().any(|a| a == "--install-drivers");
+
+    if install_drivers {
+        #[cfg(target_os = "windows")]
+        {
+            cc30_hal::drivers::ensure_installed()?;
+            println!("[cc30] 官方驱动预装完成（AcpiBridge / HKKbdFltr / HKMouFltr）");
+            return Ok(());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            anyhow::bail!("--install-drivers 仅支持 Windows");
+        }
+    }
     let interval_ms = args
         .iter()
         .find_map(|a| a.strip_prefix("--interval="))

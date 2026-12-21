@@ -1,0 +1,136 @@
+;
+; HKMouFltr.inf
+;
+; Copyright (c) 2018 Insyde Software Corp. All Rights Reserved.
+;
+
+[Version]
+Signature           = "$WINDOWS NT$"
+Class               = Mouse
+ClassGuid           = {4D36E96F-E325-11CE-BFC1-08002BE10318}
+Provider            = %ManufacturerName%
+CatalogFile         = HKMouFltr.cat
+DriverPackageType   = ClassFilter
+DriverVer = 03/06/2019,16.15.19.609
+
+;
+;-------------- Source file information --------------
+;
+[DestinationDirs]
+DefaultDestDir = 12 
+;KMouFltr.CoInstaller.CopyFiles = 11
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+HKMouFltr.sys = 1,,
+;WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll = 1 ; make sure the number matches with SourceDisksNames
+
+;[DefaultInstall.NT]
+;CopyFiles = HKMouFltr.CopyFiles
+
+[DefaultUninstall.NT]
+DelFiles = HKMouFltr.CopyFiles
+
+;
+; Driver information
+;
+[Manufacturer]
+%ManufacturerName% = Standard, NTamd64
+
+[Standard.NTamd64]
+%HKMouFltr.DeviceDesc% = HKMouFltr, HID_DEVICE_SYSTEM_MOUSE
+
+;
+; General installation section
+;
+
+[HKMouFltr.NT]
+; perform port related actions from mouse.inf
+;Include = msmouse.inf
+;Needs = PS2_Inst
+
+; Copy the driver over
+CopyFiles = HKMouFltr.CopyFiles
+
+;
+; File sections
+;
+[HKMouFltr.CopyFiles]
+HKMouFltr.sys
+
+;
+;-------------- Service installation --------------
+;
+[HKMouFltr.NT.Services]
+AddService = HKMouFltr, , HKMouFltr.ServiceInst
+; Install the port driver and mouclass from msmouse.inf
+;Include =  msmouse.inf
+;Needs = PS2_Inst.Services
+
+[HKMouFltr.ServiceInst]
+DisplayName    = %HKMouFltr.SvcDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 0               ; SERVICE_ERROR_IGNORE
+ServiceBinary  = %12%\HKMouFltr.sys
+
+[HKMouFltr.NT.HW]
+; Add the device upper filter
+AddReg = HKMouFltr.HW.AddReg
+
+; run the directives need by the port driver
+;Include = msmouse.inf
+;Needs = PS2_Inst.HW
+
+[HKMouFltr.HW.AddReg]
+HKR,, "UpperFilters", 0x00010000, "HKMouFltr"
+
+;
+;-------------- Service Uninstallation --------------
+;
+[DefaultUninstall.NT.Services]
+DelService = HKMouFltr, 0x200
+
+;
+;--- HKMouFltr Coinstaller installation ------
+;
+[HKMouFltr.NT.CoInstallers]
+AddReg      = HKMouFltr.CoInstaller.AddReg
+CopyFiles   = HKMouFltr.CoInstaller.CopyFiles
+
+[HKMouFltr.CoInstaller.AddReg]
+;HKR, ,CoInstallers32, 0x00010000, "WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll, WdfCoInstaller"
+
+[HKMouFltr.CoInstaller.CopyFiles]
+;WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll
+
+[HKMouFltr.NT.Wdf]
+KmdfService = HKMouFltr, HKMouFltr.wdfsect
+
+[HKMouFltr.wdfsect]
+KmdfLibraryVersion = 1.15
+
+;
+;--- HKMouFltr Interface Installation ------
+;
+[HKMouFltr.NT.Interfaces] 
+AddInterface= {042f3fd8-19d3-463c-9cb5-c4248a7f537a},,AddInterfaceSection 
+
+[AddInterfaceSection] 
+AddProperty= AddInterfaceSection.AddProps 
+
+[AddInterfaceSection.AddProps] 
+; DEVPKEY_DeviceInterface_UnrestrictedAppCapabilities 
+{026e516e-b814-414b-83cd-856d6fef4822}, 8, 0x2012,, %CustomCapability%
+
+;
+;-------------- Strings information --------------
+;
+[Strings]
+ManufacturerName     = "Insyde Software Corp."
+HKMouFltr.DeviceDesc = "HotKey Mouse Class Filter Driver"
+DiskName             = "HotKey Mouse Class Filter Installation Disk"
+HKMouFltr.SvcDesc    = "HotKey Mouse Class Filter Service"
+CustomCapability     = "Clevo.keyboardMouseFilter_6h6z29zh29qx0"

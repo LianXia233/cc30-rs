@@ -1,0 +1,140 @@
+;
+; HKKbdFltr.inf
+;
+; Copyright (c) 2018 Insyde Software Corp. All Rights Reserved.
+;
+
+[Version]
+Signature           = "$WINDOWS NT$"
+Class               = Keyboard
+ClassGuid           = {4D36E96B-E325-11CE-BFC1-08002BE10318}
+Provider            = %ManufacturerName%
+CatalogFile         = HKKbdFltr.cat
+DriverPackageType   = ClassFilter
+DriverVer = 03/06/2019,16.15.11.403
+
+;
+;-------------- Source file information --------------
+;
+[DestinationDirs]
+DefaultDestDir = 12 
+;HKKbdFltr.CoInstaller.CopyFiles = 11
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+HKKbdFltr.sys = 1,,
+;WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll = 1 ; make sure the number matches with SourceDisksNames
+
+;
+; Driver information
+;
+[Manufacturer]
+%ManufacturerName% = Standard, NTamd64
+
+[Standard.NTamd64]
+%HKKbdFltr.DeviceDesc% = HKKbdFltr, HID_DEVICE_SYSTEM_KEYBOARD ;, *PNP0303
+
+;
+; General installation section
+;
+[HKKbdFltr.NT]
+; perform port related actions from keyboard.inf
+;Include=keyboard.inf
+;Needs=STANDARD_Inst
+
+; Copy the driver over
+CopyFiles = HKKbdFltr.CopyFiles
+
+;
+; File sections
+;
+[HKKbdFltr.CopyFiles]
+HKKbdFltr.sys
+
+;[DefaultInstall.NT]
+;CopyFiles = HKKbdFltr.CopyFiles
+
+[DefaultUninstall.NT]
+DelFiles = HKKbdFltr.CopyFiles
+
+;
+;-------------- Service installation --------------
+;
+[HKKbdFltr.NT.Services]
+AddService = HKKbdFltr, , HKKbdFltr.ServiceInst
+; Install the port driver and mouclass from keyboard.inf
+;Include=keyboard.inf
+;Needs=STANDARD_Inst.Services
+
+[HKKbdFltr.ServiceInst]
+DisplayName    = %HKKbdFltr.SvcDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 0               ; SERVICE_ERROR_IGNORE
+ServiceBinary  = %12%\HKKbdFltr.sys
+
+[HKKbdFltr.NT.HW]
+; Add the device upper filter
+AddReg = HKKbdFltr.HW.AddReg
+
+; run the directives need by the port driver
+;Include = keyboard.inf
+;Needs = STANDARD_Inst.HW
+
+[HKKbdFltr.HW.AddReg]
+HKR,, "UpperFilters", 0x00010000, "HKKbdFltr"
+
+;
+;-------------- Service Uninstallation --------------
+;
+[DefaultUninstall.NT.Services]
+DelService = HKKbdFltr, 0x200
+
+;
+;--- Coinstaller installation ------
+;
+
+[HKKbdFltr.NT.CoInstallers]
+AddReg      = HKKbdFltr.CoInstaller.AddReg
+CopyFiles   = HKKbdFltr.CoInstaller.CopyFiles
+
+[HKKbdFltr.CoInstaller.AddReg]
+;HKR, ,CoInstallers32, 0x00010000, "WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll, WdfCoInstaller"
+
+[HKKbdFltr.CoInstaller.CopyFiles]
+;WdfCoInstaller$KMDFCOINSTALLERVERSION$.dll
+
+[HKKbdFltr.NT.Wdf]
+KmdfService = HKKbdFltr, HKKbdFltr.wdfsect
+
+[HKKbdFltr.wdfsect]
+KmdfLibraryVersion = 1.15
+
+;
+;--- HKKbdFltr Interface Installation ------
+;
+[HKKbdFltr.NT.Interfaces] 
+AddInterface= {2dc8164f-3a23-4d71-9fa6-91f9ead88613},,AddInterfaceSection 
+
+[AddInterfaceSection] 
+AddProperty= AddInterfaceSection.AddProps 
+
+[AddInterfaceSection.AddProps] 
+; DEVPKEY_DeviceInterface_UnrestrictedAppCapabilities 
+{026e516e-b814-414b-83cd-856d6fef4822}, 8, 0x2012,, %CustomCapability%
+
+;
+;-------------- Strings information --------------
+;
+[Strings]
+
+;
+; Localizable Strings
+;
+ManufacturerName     = "Insyde Software Corp."
+HKKbdFltr.DeviceDesc = "HotKey Keyboard Class Filter Driver"
+DiskName             = "HotKey Keyboard Class Filter Installation Disk"
+HKKbdFltr.SvcDesc    = "HotKey Keyboard Class Filter Service"
+CustomCapability     = "Clevo.keyboardMouseFilter_6h6z29zh29qx0"
