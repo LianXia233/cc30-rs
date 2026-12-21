@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/cc30-core", "crates/cc30-hal", "crates/cc30-app"]
+
+# 修补第三方依赖：xattr 0.2.3 引用 libc::ENOATTR，而 libc >= 0.2.190 已移除该常量。
+# 使用本地 vendor 副本（仅修正平台常量，版本号仍为 0.2.3，语义兼容）。
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+dirs = "6"
+cc30-core = { path = "crates/cc30-core" }
+cc30-hal = { path = "crates/cc30-hal" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

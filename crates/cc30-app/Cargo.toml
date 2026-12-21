@@ -1,0 +1,20 @@
+[package]
+name = "cc30-app"
+description = "CC30 控制中心：GPUI 界面 + Tokio 监控服务（复刻 Control Center 3.0）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cc30"
+path = "src/main.rs"
+
+[dependencies]
+cc30-core = { workspace = true }
+cc30-hal = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+async-trait = "0.1"
+gpui = "0.2"

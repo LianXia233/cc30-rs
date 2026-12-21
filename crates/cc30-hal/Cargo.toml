@@ -1,0 +1,23 @@
+[package]
+name = "cc30-hal"
+description = "CC30 硬件抽象层：Windows(WMI) / Linux(sysfs+NVML) / macOS / Mock 后端"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["nvml"]
+# NVML 提供 NVIDIA GPU 温度/频率/功耗监控，运行时动态加载驱动库，构建无 CUDA 依赖
+nvml = ["dep:nvml-wrapper"]
+
+[dependencies]
+cc30-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+async-trait = "0.1"
+nvml-wrapper = { version = "0.11", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wmi = "0.17"
