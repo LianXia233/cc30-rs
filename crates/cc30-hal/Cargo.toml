@@ -3,7 +3,7 @@ name = "cc30-hal"
 description = "CC30 硬件抽象层：Windows(WMI) / Linux(sysfs+NVML) / macOS / Mock 后端"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [features]
 default = ["nvml"]

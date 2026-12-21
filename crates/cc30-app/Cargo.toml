@@ -3,7 +3,7 @@ name = "cc30-app"
 description = "CC30 控制中心：GPUI 界面 + Tokio 监控服务（复刻 Control Center 3.0）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [[bin]]
 name = "cc30"

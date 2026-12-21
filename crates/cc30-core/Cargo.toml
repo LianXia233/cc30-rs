@@ -3,7 +3,7 @@ name = "cc30-core"
 description = "CC30 控制中心核心：领域模型、配置、事件与 Tokio 监控服务（平台无关）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 tokio = { workspace = true }

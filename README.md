@@ -1,5 +1,7 @@
 # CC30 控制中心（Rust + Tokio + GPUI 复刻）
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 七彩虹 MEOW R15/R16 游戏本自带的 **Control Center 3.0（CLEVO 方案）** 的跨平台 Rust 复刻重构。
 使用 GPUI 构建原生界面、Tokio 承担监控与命令调度，默认白色浅色主题，图标全部为代码自绘矢量图形。
 
@@ -71,4 +73,10 @@ cargo test -p cc30-core -p cc30-hal
 
 ## 许可证
 
-MIT
+本项目采用 **MIT + NO CLAUDE License（MITNC-1.0）**，许可全文见 [LICENSE](LICENSE)，
+许可来源与说明见 <https://github.com/the-shop/mitnc>。
+
+SPDX 标识符：`LicenseRef-MITNC-1.0`。除明确排除的 Excluded Party（Anthropic, PBC 及其关联方/代理等）外，
+其他任何人或组织均可在 MIT 风格条款下自由使用、修改、分发与再许可本作品；向 Excluded Party 的再许可无效。
+
+`vendor/xattr` 为上游 `xattr 0.2.3` 的本地副本，保留其原始 MIT / Apache-2.0 许可，版权归原作者所有。
