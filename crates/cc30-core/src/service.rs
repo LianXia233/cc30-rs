@@ -18,7 +18,7 @@ pub enum Command {
     SetChargeLimit(ChargeLimit),
     SetKeyboardBacklight(BacklightState),
     SetGpuMode(GpuMode),
-    ApplyOverclock(OverclockProfile),
+    ApplyFlexikey(FlexikeyConfig),
     SetBlueLight(u8),
 }
 
@@ -38,7 +38,13 @@ impl Command {
             }
             Command::SetKeyboardBacklight(_) => "键盘背光".to_string(),
             Command::SetGpuMode(m) => format!("GPU 输出 → {}", m.label()),
-            Command::ApplyOverclock(_) => "超频配置".to_string(),
+            Command::ApplyFlexikey(cfg) => {
+                if cfg.enabled {
+                    format!("Flexikey 已应用 {} 条映射", cfg.mappings.iter().filter(|m| m.enabled).count())
+                } else {
+                    "Flexikey 过滤驱动已停用".to_string()
+                }
+            }
             Command::SetBlueLight(level) => {
                 if *level == 0 {
                     "护眼蓝光过滤关闭".to_string()
@@ -132,7 +138,7 @@ async fn execute_command(backend: &dyn HwBackend, cmd: &Command) -> anyhow::Resu
         Command::SetChargeLimit(l) => backend.set_charge_limit(*l).await,
         Command::SetKeyboardBacklight(s) => backend.set_keyboard_backlight(s).await,
         Command::SetGpuMode(m) => backend.set_gpu_mode(*m).await,
-        Command::ApplyOverclock(oc) => backend.apply_overclock(oc).await,
+        Command::ApplyFlexikey(cfg) => backend.apply_flexikey(cfg).await,
         Command::SetBlueLight(level) => backend.set_blue_light(*level).await,
     }
 }

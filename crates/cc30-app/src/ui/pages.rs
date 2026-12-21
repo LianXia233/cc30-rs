@@ -343,89 +343,6 @@ pub fn render_fans(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElemen
         .into_any_element()
 }
 
-// ============ 超频 ============
-
-pub fn render_overclock(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElement {
-    let Some(s) = snap(view) else {
-        return loading();
-    };
-    let enabled = s.capabilities.overclocking;
-    let oc = view.config.overclock.clone();
-
-    let stepper = |id: &'static str, label_text: &str, field: OverclockField| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .py_2()
-            .child(label(label_text, FontSize::SM, Theme::TEXT_DIM))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(step_button(
-                        SharedString::from(format!("{id}-dec")),
-                        "-",
-                        cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                            view.config.overclock.adjust(field, -25);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(label(oc.read(field).to_string(), FontSize::MD, Theme::TEXT))
-                    .child(step_button(
-                        SharedString::from(format!("{id}-inc")),
-                        "+",
-                        cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                            view.config.overclock.adjust(field, 25);
-                            cx.notify();
-                        }),
-                    )),
-            )
-    };
-
-    panel("超频", enabled, Some("原版经 NVIDIA NVGPU_DLL(NVAPI) / Intel XTU SDK 实现，本重构未接入厂商私有运行库").filter(|_| !enabled))
-        .child(stepper("oc-cpu", "CPU 频率偏移 (MHz)", OverclockField::Cpu))
-        .child(stepper("oc-core", "GPU 核心偏移 (MHz)", OverclockField::GpuCore))
-        .child(stepper("oc-mem", "GPU 显存偏移 (MHz)", OverclockField::GpuMem))
-        .child(
-            div()
-                .pt_2()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(button(
-                    "oc-apply",
-                    "应用超频",
-                    false,
-                    enabled,
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        let oc = view.config.overclock.clone();
-                        view.send(Command::ApplyOverclock(oc), cx);
-                    }),
-                ))
-                .child(button(
-                    "oc-reset",
-                    "恢复默认",
-                    false,
-                    enabled,
-                    cx.listener(|view: &mut RootView, _e, _w, cx| {
-                        view.config.overclock = OverclockProfile::default();
-                        let oc = view.config.overclock.clone();
-                        view.send(Command::ApplyOverclock(oc), cx);
-                    }),
-                )),
-        )
-        .child(label(
-            "警告：超频可能影响稳定性与保修，请小幅调整并压测验证。",
-            FontSize::XS,
-            Theme::WARN,
-        ))
-        .into_any_element()
-}
-
 // ============ GPU 切换 ============
 
 pub fn render_gpu(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElement {
@@ -733,94 +650,282 @@ pub fn render_keyboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
     .into_any_element()
 }
 
-// ============ Flexikey 宏 ============
+// ============ Flexikey 键盘重映射 ============
+
+/// 可用作触发器/目标的常见按键。
+const FLEXI_KEY_CHOICES: &[(u16, &str)] = &[
+    (0x70, "F1"),
+    (0x71, "F2"),
+    (0x72, "F3"),
+    (0x73, "F4"),
+    (0x74, "F5"),
+    (0x75, "F6"),
+    (0x76, "F7"),
+    (0x77, "F8"),
+    (0x78, "F9"),
+    (0x79, "F10"),
+    (0x7A, "F11"),
+    (0x7B, "F12"),
+    (0x2D, "Insert"),
+    (0x24, "Home"),
+    (0x21, "PageUp"),
+    (0x2E, "Delete"),
+    (0x23, "End"),
+    (0x22, "PageDown"),
+    (0x2C, "PrintScreen"),
+    (0x13, "Pause"),
+    (0x91, "ScrollLock"),
+    (0x09, "Tab"),
+    (0x14, "CapsLock"),
+    (0x20, "Space"),
+];
+
+fn flexi_action_presets() -> Vec<(&'static str, FlexiAction)> {
+    vec![
+        ("静音键", FlexiAction::KeyPress { vk: 0xAD }),
+        ("音量减", FlexiAction::KeyPress { vk: 0xAE }),
+        ("音量加", FlexiAction::KeyPress { vk: 0xAF }),
+        ("播放/暂停", FlexiAction::KeyPress { vk: 0xB3 }),
+        ("下一曲", FlexiAction::KeyPress { vk: 0xB0 }),
+        ("上一曲", FlexiAction::KeyPress { vk: 0xB1 }),
+        ("截屏", FlexiAction::KeyPress { vk: 0x2C }),
+        ("计算器", FlexiAction::KeyPress { vk: 0xB7 }),
+        ("禁用该键", FlexiAction::Disable),
+        ("输入文本 CC30", FlexiAction::Text { text: "CC30".into() }),
+    ]
+}
+
+fn flexikey_apply(
+    view: &mut RootView,
+    cx: &mut Context<RootView>,
+    mutate: impl FnOnce(&mut FlexikeyConfig),
+) {
+    mutate(&mut view.config.flexikey);
+    let cfg = view.config.flexikey.clone();
+    let supported = view
+        .snapshot
+        .as_ref()
+        .map(|s| s.capabilities.flexikey)
+        .unwrap_or(false);
+    if supported {
+        view.send(Command::ApplyFlexikey(cfg), cx);
+    }
+    save_config_quiet(view, cx);
+    cx.notify();
+}
 
 pub fn render_flexikey(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElement {
-    let macros = view.config.macros.clone();
+    let Some(s) = snap(view) else {
+        return loading();
+    };
+    let enabled = s.capabilities.flexikey;
+    let fx = view.config.flexikey.clone();
+    let presets = flexi_action_presets();
 
-    let rows: Vec<AnyElement> = macros
+    let rows: Vec<AnyElement> = fx
+        .mappings
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            let key = m.key.clone();
-            let action = m.action.clone();
+            let trigger_name = vk_label(m.trigger_vk);
+            let action_label = m.action.label();
+            let is_enabled = m.enabled;
+
+            let next_trigger = {
+                let pos = FLEXI_KEY_CHOICES
+                    .iter()
+                    .position(|(vk, _)| *vk == m.trigger_vk);
+                match pos {
+                    Some(p) => FLEXI_KEY_CHOICES[(p + 1) % FLEXI_KEY_CHOICES.len()],
+                    None => FLEXI_KEY_CHOICES[0],
+                }
+            };
+            let next_trigger_vk = next_trigger.0;
+            let cur_action = m.action.clone();
+            let preset_len = presets.len();
+            let next_action = {
+                let pos = presets.iter().position(|(_, a)| *a == cur_action);
+                let idx = match pos {
+                    Some(p) => (p + 1) % preset_len,
+                    None => 0,
+                };
+                presets[idx].1.clone()
+            };
+            let next_action_label = presets
+                .iter()
+                .find(|(_, a)| *a == next_action)
+                .map(|(n, _)| *n)
+                .unwrap_or("切换");
+            let _ = next_action_label;
+
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .py_2()
                 .px_3()
                 .bg(rgb(Theme::CARD))
+                .border_1()
+                .border_color(rgb(Theme::BORDER))
                 .rounded_md()
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .items_center()
                         .gap_3()
-                        .child(label(key.clone(), FontSize::MD, Theme::ACCENT))
-                        .child(label(action, FontSize::SM, Theme::TEXT_DIM)),
+                        .child(button(
+                            SharedString::from(format!("fx-en-{i}")),
+                            if is_enabled { "已启用" } else { "已停用" },
+                            is_enabled,
+                            true,
+                            cx.listener(move |view: &mut RootView, _e, _w, cx| {
+                                flexikey_apply(view, cx, |fx| {
+                                    if let Some(m) = fx.mappings.get_mut(i) {
+                                        m.enabled = !m.enabled;
+                                    }
+                                });
+                            }),
+                        ))
+                        .child(label(
+                            format!("触发键 {}", trigger_name),
+                            FontSize::MD,
+                            Theme::ACCENT,
+                        ))
+                        .child(label(action_label, FontSize::SM, Theme::TEXT_DIM)),
                 )
-                .child(button(
-                    SharedString::from(format!("mk-del-{i}")),
-                    "删除",
-                    false,
-                    true,
-                    cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                        view.config.macros.remove(i);
-                        save_config_quiet(view, cx);
-                        cx.notify();
-                    }),
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(button(
+                            SharedString::from(format!("fx-key-{i}")),
+                            "换触发键",
+                            false,
+                            true,
+                            cx.listener(move |view: &mut RootView, _e, _w, cx| {
+                                flexikey_apply(view, cx, |fx| {
+                                    if let Some(m) = fx.mappings.get_mut(i) {
+                                        m.trigger_vk = next_trigger_vk;
+                                    }
+                                });
+                            }),
+                        ))
+                        .child(button(
+                            SharedString::from(format!("fx-act-{i}")),
+                            "换动作",
+                            false,
+                            true,
+                            cx.listener({
+                                let next_action = next_action.clone();
+                                move |view: &mut RootView, _e, _w, cx| {
+                                    flexikey_apply(view, cx, |fx| {
+                                        if let Some(m) = fx.mappings.get_mut(i) {
+                                            m.action = next_action.clone();
+                                            m.enabled = true;
+                                        }
+                                    });
+                                }
+                            }),
+                        ))
+                        .child(button(
+                            SharedString::from(format!("fx-del-{i}")),
+                            "删除",
+                            false,
+                            true,
+                            cx.listener(move |view: &mut RootView, _e, _w, cx| {
+                                flexikey_apply(view, cx, |fx| {
+                                    if i < fx.mappings.len() {
+                                        fx.mappings.remove(i);
+                                    }
+                                });
+                            }),
+                        )),
+                )
                 .into_any_element()
         })
         .collect();
 
-    let presets = ["一键静音", "性能拉满", "截屏", "打开计算器"];
-
-    panel("Flexikey 宏键", true, None)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(if rows.is_empty() {
-                    vec![label("暂无宏键。从下方预设添加：", FontSize::SM, Theme::TEXT_DIM).into_any_element()]
-                } else {
-                    rows
+    panel(
+        "Flexikey 键盘重映射",
+        enabled,
+        Some("需要已安装官方 CC30 Flexikey 组件（LaunchFlexikey/kb.dll 与键盘过滤驱动）")
+            .filter(|_| !enabled),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(button(
+                "fx-enable",
+                if fx.enabled { "停用键盘过滤驱动" } else { "启用键盘过滤驱动" },
+                fx.enabled,
+                enabled,
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    flexikey_apply(view, cx, |fx| fx.enabled = !fx.enabled);
                 }),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .pt_2()
-                .children(presets.into_iter().enumerate().map(|(i, name)| {
-                    button(
-                        SharedString::from(format!("mk-add-{i}")),
-                        name,
-                        false,
-                        true,
-                        cx.listener(move |view: &mut RootView, _e, _w, cx| {
-                            view.config.macros.push(MacroKey {
-                                key: format!("K{}", view.config.macros.len() + 1),
-                                action: name.to_string(),
-                                enabled: true,
-                            });
-                            save_config_quiet(view, cx);
-                            cx.notify();
-                        }),
-                    )
-                    .into_any_element()
-                })),
-        )
-        .child(label(
-            "提示：宏配置保存在本程序配置中；原版 Flexikey 通过 LaunchFlexikey 与 HID 过滤驱动向键盘下发按键映射，该驱动层未在本重构中接入。",
-            FontSize::XS,
-            Theme::TEXT_DIM,
-        ))
-        .into_any_element()
+            ))
+            .child(button(
+                "fx-apply",
+                "应用全部映射",
+                false,
+                enabled,
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    let cfg = view.config.flexikey.clone();
+                    view.send(Command::ApplyFlexikey(cfg), cx);
+                    cx.notify();
+                }),
+            ))
+            .child(button(
+                "fx-add",
+                "添加映射",
+                false,
+                true,
+                cx.listener(|view: &mut RootView, _e, _w, cx| {
+                    flexikey_apply(view, cx, |fx| {
+                        let used: Vec<u16> = fx.mappings.iter().map(|m| m.trigger_vk).collect();
+                        let trigger = FLEXI_KEY_CHOICES
+                            .iter()
+                            .map(|(vk, _)| *vk)
+                            .find(|vk| !used.contains(vk))
+                            .unwrap_or(0x78);
+                        fx.mappings.push(FlexiMapping {
+                            trigger_vk: trigger,
+                            action: FlexiAction::KeyPress { vk: 0xAD },
+                            enabled: true,
+                        });
+                        fx.enabled = true;
+                    });
+                }),
+            )),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(if rows.is_empty() {
+                vec![label(
+                    "暂无映射。点击“添加映射”后可为 F1-F12、Insert/Home 等键配置按键重映射、宏序列、文本或禁用。",
+                    FontSize::SM,
+                    Theme::TEXT_DIM,
+                )
+                .into_any_element()]
+            } else {
+                rows
+            }),
+    )
+    .child(label(
+        "对应 kb.dll 私有接口：ClearFilterMacro/EnableFilter/CreateMacroKeyEx/CreateStringKey，并同时注册 0xE077/0xE078 组合触发键，流程与原版 Set2Driver 一致。",
+        FontSize::XS,
+        Theme::TEXT_DIM,
+    ))
+    .into_any_element()
 }
 
 // ============ 设置 ============
@@ -898,15 +1003,15 @@ pub fn render_settings(view: &mut RootView, cx: &mut Context<RootView>) -> AnyEl
             "硬件能力",
             label(
                 format!(
-                    "风扇 {} · 曲线 {} · 电源 {} · 超频 {} · GPU切换 {} · 电池 {} · 背光 {}{}",
+                    "风扇 {} · 曲线 {} · 电源 {} · GPU切换 {} · 电池 {} · 背光 {}{} · Flexikey {}",
                     yn(caps.fan_control),
                     yn(caps.fan_curve),
                     yn(caps.power_mode),
-                    yn(caps.overclocking),
                     yn(caps.gpu_switch),
                     yn(caps.battery_limit),
                     yn(caps.keyboard_backlight),
                     if caps.rgb_keyboard { "(RGB)" } else { "" },
+                    yn(caps.flexikey),
                 ),
                 FontSize::SM,
                 Theme::TEXT_DIM,

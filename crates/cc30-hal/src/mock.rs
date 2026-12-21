@@ -21,7 +21,7 @@ struct MockState {
     curves: [FanCurve; 2],
     charge_limit: ChargeLimit,
     backlight: BacklightState,
-    overclock: OverclockProfile,
+    flexikey: FlexikeyConfig,
     blue_light: u8,
     boot_ms: u64,
 }
@@ -36,7 +36,7 @@ impl MockBackend {
                 curves: [FanCurve::default(); 2],
                 charge_limit: ChargeLimit::default(),
                 backlight: BacklightState::default(),
-                overclock: OverclockProfile::default(),
+                flexikey: FlexikeyConfig::default(),
                 blue_light: 0,
                 boot_ms: now_ms(),
             }),
@@ -77,11 +77,11 @@ impl HwBackend for MockBackend {
             fan_control: true,
             fan_curve: true,
             power_mode: true,
-            overclocking: true,
             gpu_switch: true,
             battery_limit: true,
             keyboard_backlight: true,
             rgb_keyboard: true,
+            flexikey: true,
         }
     }
 
@@ -189,11 +189,8 @@ impl HwBackend for MockBackend {
         Ok(())
     }
 
-    async fn apply_overclock(&self, oc: &OverclockProfile) -> anyhow::Result<()> {
-        if oc.cpu_offset_mhz.abs() > 500 {
-            anyhow::bail!("CPU 频偏超出安全范围（±500MHz）");
-        }
-        self.inner.lock().unwrap().overclock = oc.clone();
+    async fn apply_flexikey(&self, cfg: &FlexikeyConfig) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().flexikey = cfg.clone();
         Ok(())
     }
 }

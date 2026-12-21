@@ -55,9 +55,9 @@ pub trait HwBackend: Send + Sync {
         Err(unsupported("GPU 切换"))
     }
 
-    /// 应用超频配置
-    async fn apply_overclock(&self, _oc: &OverclockProfile) -> anyhow::Result<()> {
-        Err(unsupported("超频"))
+    /// 应用 Flexikey 键盘重映射配置（通过 kb.dll 过滤驱动）
+    async fn apply_flexikey(&self, _cfg: &FlexikeyConfig) -> anyhow::Result<()> {
+        Err(unsupported("Flexikey"))
     }
 
     /// 优雅释放（如退出风扇托管，交还 EC 自动控制）

@@ -23,7 +23,6 @@ pub enum Page {
     Dashboard,
     Power,
     Fans,
-    Overclock,
     Gpu,
     Battery,
     Keyboard,
@@ -37,7 +36,6 @@ impl Page {
             Page::Dashboard => "仪表盘",
             Page::Power => "电源模式",
             Page::Fans => "风扇控制",
-            Page::Overclock => "超频",
             Page::Gpu => "GPU 切换",
             Page::Battery => "电池养护",
             Page::Keyboard => "键盘背光",
@@ -52,7 +50,6 @@ impl Page {
             Page::Dashboard => IconKind::Dashboard,
             Page::Power => IconKind::Power,
             Page::Fans => IconKind::Fan,
-            Page::Overclock => IconKind::Overclock,
             Page::Gpu => IconKind::Monitor,
             Page::Battery => IconKind::Battery,
             Page::Keyboard => IconKind::Keyboard,
@@ -61,11 +58,10 @@ impl Page {
         }
     }
 
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 8] = [
         Page::Dashboard,
         Page::Power,
         Page::Fans,
-        Page::Overclock,
         Page::Gpu,
         Page::Battery,
         Page::Keyboard,
@@ -199,7 +195,6 @@ impl Render for RootView {
                         Page::Dashboard => pages::render_dashboard(self, cx),
                         Page::Power => pages::render_power(self, cx),
                         Page::Fans => pages::render_fans(self, cx),
-                        Page::Overclock => pages::render_overclock(self, cx),
                         Page::Gpu => pages::render_gpu(self, cx),
                         Page::Battery => pages::render_battery(self, cx),
                         Page::Keyboard => pages::render_keyboard(self, cx),

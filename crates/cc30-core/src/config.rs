@@ -23,9 +23,8 @@ pub struct AppConfig {
     pub battery: ChargeLimit,
     pub keyboard: BacklightState,
     pub gpu_mode: GpuMode,
-    pub overclock: OverclockProfile,
-    /// Flexikey 宏键列表
-    pub macros: Vec<MacroKey>,
+    /// Flexikey 键盘重映射配置
+    pub flexikey: FlexikeyConfig,
 }
 
 /// 风扇配置（模式为全局，曲线按风扇保存）。
@@ -58,8 +57,7 @@ impl Default for AppConfig {
             battery: ChargeLimit::default(),
             keyboard: BacklightState::default(),
             gpu_mode: GpuMode::default(),
-            overclock: OverclockProfile::default(),
-            macros: Vec::new(),
+            flexikey: FlexikeyConfig::default(),
         }
     }
 }

@@ -356,56 +356,6 @@ impl BacklightEffect {
     }
 }
 
-/// 超频配置（原版 CPU/GPU Overclocking）。
-/// 真实应用依赖 EC/驱动支持；无支持的后端会返回不支持错误。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OverclockProfile {
-    pub enabled: bool,
-    /// CPU 频率偏移（MHz），可正可负
-    pub cpu_offset_mhz: i32,
-    /// GPU 核心偏移（MHz）
-    pub gpu_core_offset_mhz: i32,
-    /// GPU 显存偏移（MHz）
-    pub gpu_mem_offset_mhz: i32,
-}
-
-impl Default for OverclockProfile {
-    fn default() -> Self {
-        Self { enabled: false, cpu_offset_mhz: 0, gpu_core_offset_mhz: 0, gpu_mem_offset_mhz: 0 }
-    }
-}
-
-/// 超频可调字段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverclockField {
-    Cpu,
-    GpuCore,
-    GpuMem,
-}
-
-impl OverclockProfile {
-    /// 读取某个字段的当前偏移。
-    pub fn read(&self, field: OverclockField) -> i32 {
-        match field {
-            OverclockField::Cpu => self.cpu_offset_mhz,
-            OverclockField::GpuCore => self.gpu_core_offset_mhz,
-            OverclockField::GpuMem => self.gpu_mem_offset_mhz,
-        }
-    }
-
-    /// 按步长调整某个字段，并限制在安全范围 ±500MHz 内。
-    pub fn adjust(&mut self, field: OverclockField, delta: i32) {
-        let clamp = |v: i32| v.clamp(-500, 500);
-        match field {
-            OverclockField::Cpu => self.cpu_offset_mhz = clamp(self.cpu_offset_mhz + delta),
-            OverclockField::GpuCore => {
-                self.gpu_core_offset_mhz = clamp(self.gpu_core_offset_mhz + delta)
-            }
-            OverclockField::GpuMem => self.gpu_mem_offset_mhz = clamp(self.gpu_mem_offset_mhz + delta),
-        }
-    }
-}
-
 /// 电池养护（原版 Flexicharger）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -439,15 +389,99 @@ impl ChargeLimit {
     }
 }
 
-/// Flexikey 宏键定义。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MacroKey {
-    /// 触发键名（如 "K1"，原版 Flexikey 的可编程键）
-    pub key: String,
-    /// 输出文本或按键序列
-    pub action: String,
-    /// 是否启用
+/// Flexikey 配置（原版 `C:\ComboKey\profile.xml` + `kb.dll` 过滤驱动的输入重映射）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FlexikeyConfig {
+    /// 是否启用键盘过滤驱动
     pub enabled: bool,
+    /// 映射列表
+    pub mappings: Vec<FlexiMapping>,
+}
+
+/// 单条 Flexikey 映射。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlexiMapping {
+    /// 触发键虚拟键码（Win32 VK 码）
+    pub trigger_vk: u16,
+    /// 触发后的动作
+    pub action: FlexiAction,
+    /// 是否启用该条映射
+    pub enabled: bool,
+}
+
+/// Flexikey 动作类型（对应原版 `KeyGlobal.KeyActionType`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value")]
+pub enum FlexiAction {
+    /// 重映射为另一个按键（单键按键序列）
+    KeyPress { vk: u16 },
+    /// 按键宏序列（按下并抬起序列中的每个键）
+    Sequence { keys: Vec<u16> },
+    /// 输入一段文本（UTF-16 经 `CreateStringKey` 注入）
+    Text { text: String },
+    /// 禁用该触发键
+    Disable,
+}
+
+impl FlexiAction {
+    pub fn label(&self) -> String {
+        match self {
+            FlexiAction::KeyPress { vk } => format!("映射为 {}", vk_label(*vk)),
+            FlexiAction::Sequence { keys } => {
+                let names: Vec<String> = keys.iter().map(|k| vk_label(*k)).collect();
+                format!("按键宏 [{}]", names.join(" + "))
+            }
+            FlexiAction::Text { text } => format!("输入文本「{text}」"),
+            FlexiAction::Disable => "禁用该键".to_string(),
+        }
+    }
+}
+
+/// 常见 Win32 虚拟键码显示名。
+pub fn vk_label(vk: u16) -> String {
+    match vk {
+        0x08 => "Backspace".into(),
+        0x09 => "Tab".into(),
+        0x0D => "Enter".into(),
+        0x10 => "Shift".into(),
+        0x11 => "Ctrl".into(),
+        0x12 => "Alt".into(),
+        0x13 => "Pause".into(),
+        0x14 => "CapsLock".into(),
+        0x1B => "Esc".into(),
+        0x20 => "Space".into(),
+        0x21 => "PageUp".into(),
+        0x22 => "PageDown".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "←".into(),
+        0x26 => "↑".into(),
+        0x27 => "→".into(),
+        0x28 => "↓".into(),
+        0x2C => "PrintScreen".into(),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        0x5B => "Win".into(),
+        0x5C => "WinR".into(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x90 => "NumLock".into(),
+        0x91 => "ScrollLock".into(),
+        0xAD => "静音".into(),
+        0xAE => "音量-".into(),
+        0xAF => "音量+".into(),
+        0xB0 => "下一曲".into(),
+        0xB1 => "上一曲".into(),
+        0xB2 => "停止".into(),
+        0xB3 => "播放/暂停".into(),
+        0xB7 => "计算器".into(),
+        0xA0..=0xA5 => ["左Shift", "右Shift", "左Ctrl", "右Ctrl", "左Alt", "右Alt"]
+            [((vk - 0xA0) as usize).min(5)]
+            .to_string(),
+        0x30..=0x39 => ((vk as u8) as char).to_string(),
+        0x41..=0x5A => ((vk as u8) as char).to_string(),
+        other => format!("VK_{other:02X}"),
+    }
 }
 
 /// 当前硬件能力集合（由后端探测决定 UI 可用性）。
@@ -457,12 +491,13 @@ pub struct Capabilities {
     /// 自定义风扇曲线（WMI 命令 14）
     pub fan_curve: bool,
     pub power_mode: bool,
-    pub overclocking: bool,
     pub gpu_switch: bool,
     pub battery_limit: bool,
     pub keyboard_backlight: bool,
     /// 三区 RGB（否则为白色背光）
     pub rgb_keyboard: bool,
+    /// Flexikey 键盘过滤驱动（kb.dll）
+    pub flexikey: bool,
 }
 
 /// 单个风扇实时状态。

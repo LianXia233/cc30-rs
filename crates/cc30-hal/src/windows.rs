@@ -11,8 +11,10 @@
 //! * RGB 键盘（命令 103：三区颜色/4 档亮度/灯效 + AppSettings 第 2 页）
 //! * 护眼蓝光过滤（GDI SetDeviceGammaRamp）
 //!
-//! 原版依赖 NVIDIA `NVGPU_DLL.dll`（NVAPI）与 Intel XTU SDK 的超频功能需要
-//! 对应厂商运行库，本后端如实报告不可用而不伪造成功。
+//! Flexikey 直接调用厂商私有接口：
+//! * Flexikey：`kb.dll`（`EnableFilter` / `CreateMacroKeyEx` / `CreateStringKey` 等）
+//!
+//! CPU/GPU 超频功能不提供。
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -22,6 +24,7 @@ use cc30_core::backend::{unsupported, HwBackend};
 use cc30_core::model::*;
 
 use crate::dchu;
+use crate::vendor;
 
 // ============ Win32 原生 FFI（无需额外 crate） ============
 
@@ -246,6 +249,7 @@ pub struct WindowsBackend {
     caps: Capabilities,
     kb_type: u8,
     cpu_prev: Mutex<Option<(u64, u64, u64)>>,
+    flexi: Mutex<Option<vendor::FlexiDriver>>,
 }
 
 impl WindowsBackend {
@@ -289,15 +293,17 @@ impl WindowsBackend {
             || telemetry.cpu_temp_c > 0;
         let custom_disabled = (wmi13.get(43).copied().unwrap_or(0) >> 1) & 1 == 1;
 
+        let flexikey_available = vendor::find_kb_dll().is_some();
+
         let caps = Capabilities {
             fan_control,
             fan_curve: fan_control && !custom_disabled,
             power_mode: true,
-            overclocking: false, // 依赖 NVGPU_DLL(NVAPI) / Intel XTU SDK，见 apply_overclock 说明
             gpu_switch: flags.gpu_switch || gpu_probe.mask != 0,
             battery_limit: true,
             keyboard_backlight: info13.kb_type != 0 || flags.version == 0x0100,
             rgb_keyboard: info13.kb_type != 0,
+            flexikey: flexikey_available,
         };
 
         Ok(Self {
@@ -305,6 +311,7 @@ impl WindowsBackend {
             caps,
             kb_type: info13.kb_type,
             cpu_prev: Mutex::new(None),
+            flexi: Mutex::new(None),
         })
     }
 
@@ -481,6 +488,8 @@ impl HwBackend for WindowsBackend {
             },
         ];
 
+        drop(dev);
+
         Ok(MonitorSnapshot {
             timestamp_ms: 0,
             cpu: CpuStatus {
@@ -587,10 +596,15 @@ impl HwBackend for WindowsBackend {
         Ok(())
     }
 
-    async fn apply_overclock(&self, _oc: &OverclockProfile) -> anyhow::Result<()> {
-        Err(unsupported(
-            "超频（原版通过 NVIDIA NVGPU_DLL.dll / Intel XTU SDK 驱动接口实现，当前版本未接入这两套厂商私有接口）",
-        ))
+    async fn apply_flexikey(&self, cfg: &FlexikeyConfig) -> anyhow::Result<()> {
+        let mut guard = self.flexi.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(vendor::FlexiDriver::load()?);
+        }
+        match guard.as_ref() {
+            Some(driver) => driver.apply(cfg),
+            None => Err(unsupported("Flexikey")),
+        }
     }
 
     async fn set_blue_light(&self, level: u8) -> anyhow::Result<()> {

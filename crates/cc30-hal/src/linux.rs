@@ -155,11 +155,11 @@ impl HwBackend for LinuxBackend {
             fan_curve: false,
             // 电源模式可经 power-profiles-daemon 平台侧扩展，此处保守关闭
             power_mode: false,
-            overclocking: false,
             gpu_switch: false,
             battery_limit: self.battery_dir.is_some(),
             keyboard_backlight: false,
             rgb_keyboard: false,
+            flexikey: false,
         }
     }
 

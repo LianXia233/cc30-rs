@@ -5,8 +5,9 @@
 七彩虹 MEOW R15/R16 游戏本自带的 **Control Center 3.0（Insyde/CLEVO 方案）** 的 Rust 复刻重构。
 使用 GPUI 构建原生界面、Tokio 承担监控与命令调度，默认白色浅色主题，图标全部为代码自绘矢量图形。
 
-Windows 后端直接复用官方 CC30 安装包中的 **AcpiBridge 驱动接口**（不依赖厂商 DLL），
-按原版 `InsydeDCHU.dll` / `DCHUService.exe` / 各功能 UWP 子应用的真实协议控制本机硬件。
+Windows 后端直接复用官方 CC30 安装包中的 **AcpiBridge 驱动接口**（核心控制不依赖厂商 DLL），
+按原版 `InsydeDCHU.dll` / `DCHUService.exe` / 各功能 UWP 子应用的真实协议控制本机硬件；
+Flexikey 则动态加载官方 Flexikey 组件的 `kb.dll` 私有接口。
 
 ## 功能与协议对应关系
 
@@ -21,6 +22,7 @@ Windows 后端直接复用官方 CC30 安装包中的 **AcpiBridge 驱动接口*
 | GPU 输出切换（仅核显/独显直连/MSHybrid/动态） | 主程序 GPU Switch 区 | `命令 4/21` 查询当前值与能力位图，`命令 4/22` 写入模式（重启生效） |
 | RGB 键盘（三区颜色/4 档亮度/7 种灯效） | LedKeyboardSetting.exe `RGBKB` | `命令 103`：分区寄存器 240/241/242、亮度 `0xF4000000+47/95/143/191`、灯效编码逐位一致；状态持久化 AppSettings 第 2 页；白背光机型使用 `命令 39` |
 | 护眼蓝光过滤 | 主程序 Blue Light 设置 | Windows GDI `SetDeviceGammaRamp` 伽马校正 |
+| Flexikey 键盘重映射 | LaunchFlexikey/CC_flexikey `Set2Driver` | 动态加载官方包内 `LaunchFlexikey\kb.dll`，按原版调用 `ClearFilterMacro`/`ClearFilterMacro_Mouse`、`EnableFilter`/`DisableFilter`、`CreateMacroKeyEx`/`CreateMacroKey`/`CreateStringKey`，并同时注册 `0xE077`/`0xE078` 组合触发键 |
 | 机型能力探测 | GPUOverclocking.exe `Init_WMI` + 主程序 `Init_WMI` | AppSettings 第 7 页特性清单（版本 0x0100 时解析涡轮风扇/四模式位/GPU 切换/慢速风扇/简单 GPU OC 等标志）并探测 WMI 13 |
 
 ## 逆向还原的 DCHU 通信协议
@@ -51,6 +53,7 @@ cc30-rs/
 ├── crates/cc30-core   # 平台无关层：领域模型、配置持久化、事件、Tokio 监控服务
 ├── crates/cc30-hal    # 硬件抽象层
 │   ├── dchu.rs        #   DCHU 协议编解码（原版 InsydeDCHU.dll / AcpiBridge.sys 格式）
+│   ├── vendor.rs      #   Windows 厂商私有 DLL 动态加载（Flexikey kb.dll）
 │   ├── windows.rs     #   Windows 真实后端：直接 DeviceIoControl 对接 AcpiBridge
 │   ├── mock.rs        #   模拟后端（开发/演示/无驱动环境）
 │   ├── linux.rs       #   Linux sysfs + NVML 监控与通用风扇/电池阈值
@@ -62,14 +65,20 @@ cc30-rs/
 ## 平台支持与已知限制
 
 - **Windows（本机完整控制）**：需要系统已安装官方 CC30 的 `AcpiBridge.sys` 驱动
-  （即安装过 `05_CC30.zip` 内的驱动组件）。驱动缺失时自动回退 Mock 并打印原因。
+  （即安装过 `05_CC30.zip` 内的驱动组件），Flexikey 还需官方 Flexikey 组件提供的 `kb.dll`。
+  驱动缺失时自动回退 Mock 并打印原因。
 - **Linux / macOS**：CC30 的硬件控制面是 Windows AcpiBridge 驱动私有接口，
   Linux 后端仅提供 sysfs / NVML 通用监控、风扇 pwm（可写时）与通用电池阈值，
   不冒充支持 CC30 专属曲线/RGB/GPU 切换；可使用 `--mock` 完整预览界面交互。
-- **未接入的厂商私有运行库**（界面中如实置灰并提示，不伪造成功）：
-  - GPU 超频：原版通过 `NVGPU_DLL.dll`（NVAPI 私有 P/Invoke）写核心/显存偏移；
-  - CPU 超频：原版通过 `IntelOverclockingSDK.dll`（Intel XTU）或 AMD 手动模式命令；
-  - Flexikey 宏注入：原版通过 `LaunchFlexikey` + HID 过滤驱动下发按键映射。
+- **Flexikey（Windows 真实接入）**：动态加载官方 CC30 的 `kb.dll`
+  （搜索顺序：`CC30_KB_DLL` → 程序目录 → `CC30_VENDOR_DIR` → UWP 包 `CLEVOCO.Flexikey_` 下
+  `LaunchFlexikey\kb.dll`）。支持按键重映射、按键序列、文本注入与禁用按键；
+  配置持久化在 `cc30/config.json` 的 `flexikey` 字段。未安装官方 Flexikey 组件时界面如实置灰。
+- **CPU / GPU 超频：本项目不提供**（按需求不做）。界面不展示超频入口，后端不探测也不写入
+  EC/DCHU/AppSettings 的超频项；原版通过 AMD DCHU 4/7 与 `NVGPU_DLL.dll` 实现的信息仅保留为逆向记录。
+- **FnKey.exe（OSD 热键守护进程）**：作为官方独立的覆盖层组件，本重构不包含其 OSD 动画、
+  媒体键与 HSA 事件线程（`IOCTL 0x322404/0x322408` 协议已在 `dchu.rs` 中保留定义）；
+  电源模式、风扇、充电、键盘背光等控制功能均由主界面直接调用同一套 AcpiBridge 协议完成。
 
 ## 构建与运行
 

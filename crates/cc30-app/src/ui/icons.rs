@@ -16,8 +16,6 @@ pub enum IconKind {
     Power,
     /// 风扇
     Fan,
-    /// 超频（闪电）
-    Overclock,
     /// CPU（芯片）
     Cpu,
     /// 显示 / GPU
@@ -194,21 +192,6 @@ fn paint_icon(kind: IconKind, bounds: Bounds<Pixels>, color: Rgba, window: &mut 
             let mut hub = PathBuilder::fill();
             circle(&mut hub, &pt, 12.0, 12.0, 1.7, 16);
             paint(&mut hub, color, window);
-        }
-        IconKind::Overclock => {
-            let mut b = PathBuilder::fill();
-            b.add_polygon(
-                &[
-                    pt(13.6, 2.0),
-                    pt(5.2, 13.2),
-                    pt(10.8, 13.2),
-                    pt(10.2, 22.0),
-                    pt(18.8, 10.8),
-                    pt(13.2, 10.8),
-                ],
-                true,
-            );
-            paint(&mut b, color, window);
         }
         IconKind::Cpu => {
             let mut b = PathBuilder::stroke(stroke_w);

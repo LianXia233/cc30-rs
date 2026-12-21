@@ -12,6 +12,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "windows")]
+mod vendor;
+#[cfg(target_os = "windows")]
 pub mod windows;
 
 /// 创建硬件后端。
