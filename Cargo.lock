@@ -786,6 +786,7 @@ dependencies = [
  "async-trait",
  "cc30-core",
  "cc30-hal",
+ "embed-resource",
  "gpui",
  "serde",
  "serde_json",

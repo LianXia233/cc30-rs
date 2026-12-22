@@ -12,6 +12,13 @@
 4. 检查是否误用了 `--mock` 参数；
 5. 安装键鼠过滤驱动后建议重启一次再启动程序。
 
+### 启动报错“无法定位程序输入点 TaskDialogIndirect 于动态链接库 cc30.exe 上”？
+
+这是旧版交叉编译缺少 Windows 应用清单导致的：未声明 Common Controls v6 时，
+`comctl32.dll` 不会导出 `TaskDialogIndirect`。请使用最新构建（已在 `cc30-app/build.rs`
+中嵌入 `Microsoft.Windows.Common-Controls` 6.0 清单）；自行构建时确认
+`resources/cc30.manifest` 被正确嵌入最终 exe。
+
 ### 启动时没有弹出 UAC 就直接回退 Mock？
 
 可能原因：

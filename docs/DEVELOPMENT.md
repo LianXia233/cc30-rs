@@ -57,6 +57,9 @@ cargo build --release -p cc30-app --target x86_64-pc-windows-gnu
 
 Windows 发布构建通过 `windows_subsystem = "windows"` 使用 GUI 子系统（无控制台窗口）；
 debug 构建保留控制台输出，便于查看后端与驱动预装日志。
+`crates/cc30-app/build.rs` 会通过 `embed-resource` 嵌入 `resources/cc30.manifest`
+（Common Controls v6、PerMonitorV2 DPI 感知与长路径支持），确保 `TaskDialogIndirect`
+等系统对话框 API 可正常解析。
 
 > 注：gpui 0.2.2 的 Windows 着色器构建脚本依赖 Windows 主机上的 `fxc.exe`，
 > 在 Linux 上交叉编译发布版时需要预编译着色器或改用运行时着色器编译（内置 HLSL 源码）。
