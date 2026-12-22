@@ -187,6 +187,8 @@ impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page;
         let seq = self.page_seq;
+        let is_mock = self.backend_name.to_lowercase().contains("mock")
+            || self.backend_name.to_lowercase().contains("simulat");
 
         let content = match page {
             Page::Dashboard => pages::render_dashboard(self, cx),
@@ -241,6 +243,7 @@ impl Render for RootView {
                             .gap_4()
                             .overflow_y_scroll()
                             .child(widgets::section_title(page.icon(), page.title(), ""))
+                            .when(is_mock, |el| el.child(mock_banner()))
                             .child(animated_page),
                     )
                     .child(
@@ -252,6 +255,42 @@ impl Render for RootView {
                     ),
             )
     }
+}
+
+/// 模拟后端警告横幅：提示当前页面展示的是模拟数据而非真实硬件状态。
+fn mock_banner() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px(px(16.0))
+        .py(px(12.0))
+        .rounded(px(14.0))
+        .bg(rgb(Theme::WARN_CONTAINER))
+        .border_1()
+        .border_color(rgba(Theme::alpha(Theme::WARN, 0.35)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(8.0)).rounded_full().bg(rgb(Theme::WARN)))
+                .child(
+                    div()
+                        .text_size(px(FontSize::SM))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(Theme::mix(Theme::TEXT, Theme::WARN, 0.45)))
+                        .child("当前为模拟数据（--mock 开发模式）：展示的是仿真状态，非真实硬件"),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(FontSize::XS))
+                .text_color(rgb(Theme::TEXT_DIM))
+                .child("该模式仅用于开发预览，控制操作不会作用于真实硬件。诊断日志见：%LOCALAPPDATA%\\cc30\\logs\\cc30.log"),
+        )
+        .into_any_element()
 }
 
 /// 左侧导航栏（FlClash 圆角胶囊选中态）。

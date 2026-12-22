@@ -27,8 +27,8 @@ flowchart LR
 设计约束：
 
 - `cc30-core` 不引入任何平台 FFI 或路径常量，可在任意平台编译测试。
-- 平台选择在 `cc30-hal::create_backend` 中通过 `cfg(target_os = ...)` 编译期分支，并结合运行时探测；
-  探测失败时统一回退 `MockBackend` 并打印原因，保证程序始终可启动。
+- 平台选择在 `cc30-hal::create_backend` 中通过 `cfg(target_os = ...)` 编译期分支并结合运行时探测；
+  初始化失败时返回真实错误原因（`Auto` 模式不回退模拟数据），模拟后端仅在显式 `--mock` 下使用。
 - 界面不直接访问硬件，只发送 `Command` 并渲染 `MonitorSnapshot`。
 
 ## 2. 运行时与数据流
@@ -138,7 +138,7 @@ GPUI 在主线程渲染，Tokio 在独立线程运行监控服务（[`RuntimeBri
 
 ### 5.3 macOS 与 Mock 后端
 
-- `macos.rs` 当前探测直接返回错误，由工厂回退 Mock，仅保证编译兼容；
+- `macos.rs` 当前探测直接返回错误（由调用方明确报错），仅保证编译兼容；
 - `mock.rs` 模拟温度、占用、风扇曲线、电池、模式切换与 Flexikey 配置保存，
   用于无硬件环境下的界面开发与演示。
 

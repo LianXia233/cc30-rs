@@ -39,7 +39,7 @@ cargo test --workspace
 # Windows 后端交叉类型检查（Linux 上需要 rustup target add x86_64-pc-windows-gnu）
 cargo check -p cc30-hal --target x86_64-pc-windows-gnu
 
-# 运行 GUI（自动选择平台后端，失败回退 Mock）
+# 运行 GUI（自动选择平台后端；失败明确报错，模拟数据仅 --mock 提供）
 cargo run -p cc30-app
 
 # 强制 Mock 后端
