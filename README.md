@@ -92,7 +92,8 @@ cargo run -p cc30-app -- --mock
 cargo build --release -p cc30-app
 ```
 
-Windows 平台同样可以直接使用 `cargo build --release -p cc30-app` 构建。
+Windows 平台同样可以直接使用 `cargo build --release -p cc30-app` 构建；
+发布版使用 Windows GUI 子系统，双击启动不会弹出控制台窗口（debug 构建保留控制台便于调试）。
 
 ### 命令行参数
 

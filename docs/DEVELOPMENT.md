@@ -50,7 +50,16 @@ cargo run -p cc30-app -- --headless --mock --interval=500
 
 # 发布构建
 cargo build --release -p cc30-app
+
+# Windows 交叉编译发布构建（产物：target/x86_64-pc-windows-gnu/release/cc30.exe）
+cargo build --release -p cc30-app --target x86_64-pc-windows-gnu
 ```
+
+Windows 发布构建通过 `windows_subsystem = "windows"` 使用 GUI 子系统（无控制台窗口）；
+debug 构建保留控制台输出，便于查看后端与驱动预装日志。
+
+> 注：gpui 0.2.2 的 Windows 着色器构建脚本依赖 Windows 主机上的 `fxc.exe`，
+> 在 Linux 上交叉编译发布版时需要预编译着色器或改用运行时着色器编译（内置 HLSL 源码）。
 
 > 交叉编译的 `cargo check` 仅验证类型与 FFI 声明，无法验证驱动加载、设备 IOCTL 与
 > `kb.dll` 调用等运行时行为；Windows 相关改动需在目标机型上实际测试。

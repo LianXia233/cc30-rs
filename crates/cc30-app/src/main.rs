@@ -7,6 +7,12 @@
 //! - `cc30 --install-drivers` 预装内置官方驱动（AcpiBridge / HKKbdFltr / HKMouFltr，仅 Windows）
 //! - `cc30 --interval=N` 覆盖监控轮询间隔（毫秒）
 
+// Windows 发布构建使用 GUI 子系统，双击启动不弹出控制台窗口；debug 构建保留控制台便于调试。
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod bridge;
 mod ui;
 
