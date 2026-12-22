@@ -125,7 +125,8 @@ pub fn render_dashboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyE
                     s.fans[0].rpm.map(|r| format!("{r}")).unwrap_or_else(|| "--".into()),
                     "RPM",
                     Theme::ACCENT,
-                    s.fans[0].duty_pct.map(|d| d as f32 / 100.0),
+                    // EC 未上报占空比（0/None）时不渲染仪表条
+                    s.fans[0].duty_pct.filter(|d| *d > 0).map(|d| d as f32 / 100.0),
                 ))
                 .child(stat_card(
                     IconKind::Fan,
@@ -133,7 +134,7 @@ pub fn render_dashboard(view: &mut RootView, cx: &mut Context<RootView>) -> AnyE
                     s.fans[1].rpm.map(|r| format!("{r}")).unwrap_or_else(|| "--".into()),
                     "RPM",
                     Theme::ACCENT,
-                    s.fans[1].duty_pct.map(|d| d as f32 / 100.0),
+                    s.fans[1].duty_pct.filter(|d| *d > 0).map(|d| d as f32 / 100.0),
                 ))
                 .child(stat_card(
                     IconKind::Monitor,
@@ -324,11 +325,17 @@ pub fn render_fans(view: &mut RootView, cx: &mut Context<RootView>) -> AnyElemen
                                 ),
                         ),
                 )
-                .child(gauge_bar(
-                    &format!("fan-bar-{i}"),
-                    (status.duty_pct.unwrap_or(0) as f32) / 100.0,
-                    Theme::ACCENT,
-                ))
+                // EC 未上报 GPU 风扇占空比（0/None）时隐藏仪表条，避免出现"空条"
+                .when(
+                    status.duty_pct.map(|d| d > 0).unwrap_or(false),
+                    |el| {
+                        el.child(gauge_bar(
+                            &format!("fan-bar-{i}"),
+                            (status.duty_pct.unwrap_or(0) as f32) / 100.0,
+                            Theme::ACCENT,
+                        ))
+                    },
+                )
                 .when(global_mode == FanMode::Custom && curve_enabled, |el| {
                     el.child(curve_row("拐点温度 T2", format!("{}℃", curve.t2), "t2-dec", "t2-inc", 0))
                         .child(curve_row("拐点转速 D2", format!("{}%", curve.d2), "d2-dec", "d2-inc", 1))

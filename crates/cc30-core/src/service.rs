@@ -65,6 +65,8 @@ pub struct ServiceHandle {
     pub command_tx: mpsc::Sender<Command>,
     /// 服务事件流（日志、toast 通知）
     pub event_rx: broadcast::Receiver<ServiceEvent>,
+    /// 硬件后端名称（创建服务时同步取得，UI 直接读取，不依赖事件时序）
+    pub backend_name: String,
 }
 
 /// 启动监控服务循环。
@@ -124,7 +126,12 @@ pub fn spawn_service(
     });
 
     (
-        ServiceHandle { snapshot_rx, command_tx, event_rx },
+        ServiceHandle {
+            snapshot_rx,
+            command_tx,
+            event_rx,
+            backend_name: backend_name.to_string(),
+        },
         join,
     )
 }

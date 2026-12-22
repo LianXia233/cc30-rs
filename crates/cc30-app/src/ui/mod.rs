@@ -87,13 +87,15 @@ pub struct RootView {
 
 impl RootView {
     pub fn new(config: AppConfig, handle: ServiceHandle, cx: &mut Context<Self>) -> Self {
+        // 后端名称直接取自服务句柄（同步可靠）；事件泵仅补充后续变化
+        let backend_name = handle.backend_name.clone();
         let view = Self {
             config,
             handle,
             snapshot: None,
             page: Page::Dashboard,
             page_seq: 0,
-            backend_name: "连接中…".to_string(),
+            backend_name,
             notices: VecDeque::new(),
         };
 
